@@ -1,0 +1,832 @@
+; Original common states for mugen-web (movement only for now).
+; Written for this engine; standard animation numbers (0 stand, 5 turn, 10-12 crouch, 20/21 walk, 40-43 jump, 47 land, 100/105/106 run/hop).
+
+[Statedef 0]
+type = S
+physics = S
+sprpriority = 0
+
+[State 0, anim]
+type = ChangeAnim
+trigger1 = Anim != 0 && Anim != 5
+trigger2 = Anim = 5 && AnimTime = 0
+value = 0
+
+[State 0, vely]
+type = VelSet
+trigger1 = Time = 0
+y = 0
+
+[State 0, stop]
+type = VelSet
+trigger1 = Time = 4 || Abs(Vel X) < Const(movement.stand.friction.threshold)
+x = 0
+
+[State 0, jump]
+type = ChangeState
+trigger1 = Ctrl && Command = "holdup"
+value = 40
+
+[State 0, crouch]
+type = ChangeState
+trigger1 = Ctrl && Command = "holddown"
+value = 10
+
+[State 0, walk]
+type = ChangeState
+trigger1 = Ctrl && (Command = "holdfwd" || Command = "holdback")
+value = 20
+
+;---------------------------------------------------------------
+[Statedef 5]
+type = S
+physics = S
+anim = 5
+ctrl = 1
+
+[State 5, turn]
+type = Turn
+trigger1 = Time = 0
+
+[State 5, done]
+type = ChangeState
+trigger1 = AnimTime = 0
+value = 0
+
+;---------------------------------------------------------------
+[Statedef 6]
+type = C
+physics = C
+anim = 6
+ctrl = 1
+
+[State 6, turn]
+type = Turn
+trigger1 = Time = 0
+
+[State 6, done]
+type = ChangeState
+trigger1 = AnimTime = 0
+value = 11
+
+;---------------------------------------------------------------
+[Statedef 10]
+type = C
+physics = C
+anim = 10
+ctrl = 1
+
+[State 10, stop]
+type = VelSet
+trigger1 = Time = 0
+x = 0
+y = 0
+
+[State 10, stand up early]
+type = ChangeState
+trigger1 = Command != "holddown"
+value = 12
+
+[State 10, crouching]
+type = ChangeState
+trigger1 = AnimTime = 0
+value = 11
+
+;---------------------------------------------------------------
+[Statedef 11]
+type = C
+physics = C
+ctrl = 1
+
+[State 11, anim]
+type = ChangeAnim
+trigger1 = Anim != 11 && Anim != 6
+value = 11
+
+[State 11, stop]
+type = VelSet
+trigger1 = Abs(Vel X) < Const(movement.crouch.friction.threshold)
+x = 0
+
+[State 11, up]
+type = ChangeState
+trigger1 = Command != "holddown"
+value = 12
+
+;---------------------------------------------------------------
+[Statedef 12]
+type = S
+physics = S
+anim = 12
+ctrl = 1
+
+[State 12, done]
+type = ChangeState
+trigger1 = AnimTime = 0
+value = 0
+
+[State 12, crouch again]
+type = ChangeState
+trigger1 = Command = "holddown"
+value = 10
+
+;---------------------------------------------------------------
+[Statedef 20]
+type = S
+physics = S
+ctrl = 1
+
+[State 20, fwd]
+type = VelSet
+trigger1 = Command = "holdfwd"
+x = Const(velocity.walk.fwd.x)
+
+[State 20, back]
+type = VelSet
+trigger1 = Command = "holdback"
+x = Const(velocity.walk.back.x)
+
+[State 20, anim fwd]
+type = ChangeAnim
+trigger1 = Command = "holdfwd" && Anim != 20
+value = 20
+
+[State 20, anim back]
+type = ChangeAnim
+trigger1 = Command = "holdback" && Command != "holdfwd" && Anim != 21
+value = 21
+
+[State 20, jump]
+type = ChangeState
+trigger1 = Command = "holdup"
+value = 40
+
+[State 20, crouch]
+type = ChangeState
+trigger1 = Command = "holddown"
+value = 10
+
+[State 20, stop]
+type = ChangeState
+trigger1 = Command != "holdfwd" && Command != "holdback"
+value = 0
+
+;---------------------------------------------------------------
+; Jump start
+[Statedef 40]
+type = S
+physics = S
+anim = 40
+ctrl = 0
+
+[State 40, stop]
+type = VelSet
+trigger1 = Time = 0
+x = 0
+y = 0
+
+[State 40, go]
+type = ChangeState
+trigger1 = AnimTime = 0
+value = 50
+
+;---------------------------------------------------------------
+; Jump (airborne)
+[Statedef 50]
+type = A
+physics = A
+anim = 41
+ctrl = 1
+
+[State 50, neutral]
+type = VelSet
+trigger1 = Time = 0
+x = Const(velocity.jump.neu.x)
+y = Const(velocity.jump.neu.y)
+
+[State 50, fwd]
+type = VelSet
+trigger1 = Time = 0 && Command = "holdfwd"
+x = Const(velocity.jump.fwd.x)
+
+[State 50, back]
+type = VelSet
+trigger1 = Time = 0 && Command = "holdback"
+x = Const(velocity.jump.back.x)
+
+[State 50, anim fwd]
+type = ChangeAnim
+trigger1 = Time = 0 && Command = "holdfwd"
+value = 42
+
+[State 50, anim back]
+type = ChangeAnim
+trigger1 = Time = 0 && Command = "holdback"
+value = 43
+
+[State 50, land]
+type = ChangeState
+trigger1 = Vel Y > 0 && Pos Y >= 0
+value = 52
+
+;---------------------------------------------------------------
+; Landing
+; Jump Down (empty state for compatibility; the guard-end exit of an airborne character goes here)
+[Statedef 51]
+type = A
+physics = A
+
+[State 51, 1]
+type = Null
+trigger1 = 1
+
+[Statedef 52]
+type = S
+physics = S
+anim = 47
+ctrl = 1
+
+[State 52, ground]
+type = PosSet
+trigger1 = Time = 0
+y = 0
+
+[State 52, stop]
+type = VelSet
+trigger1 = Time = 0
+x = 0
+y = 0
+
+[State 52, done]
+type = ChangeState
+trigger1 = Time >= 3
+value = 0
+
+;---------------------------------------------------------------
+; Run forward
+[Statedef 100]
+type = S
+physics = S
+anim = 100
+ctrl = 1
+sprpriority = 1
+
+[State 100, speed]
+type = VelSet
+trigger1 = 1
+x = Const(velocity.run.fwd.x)
+
+[State 100, jump]
+type = ChangeState
+trigger1 = Command = "holdup"
+value = 40
+
+[State 100, stop]
+type = ChangeState
+trigger1 = Command != "holdfwd"
+value = 0
+
+;---------------------------------------------------------------
+; Hop backward
+[Statedef 105]
+type = A
+physics = A
+anim = 105
+ctrl = 0
+
+[State 105, go]
+type = VelSet
+trigger1 = Time = 0
+x = Const(velocity.run.back.x)
+y = Const(velocity.run.back.y)
+
+[State 105, land]
+type = ChangeState
+trigger1 = Vel Y > 0 && Pos Y >= 0
+value = 106
+
+[Statedef 106]
+type = S
+physics = S
+anim = 106
+ctrl = 1
+
+[State 106, ground]
+type = PosSet
+trigger1 = Time = 0
+y = 0
+
+[State 106, stop]
+type = VelSet
+trigger1 = Time = 0
+x = 0
+y = 0
+
+[State 106, done]
+type = ChangeState
+trigger1 = Time >= 4
+value = 0
+
+;===============================================================
+; Combat states (original). The engine picks the hit animation and sets velocity when a hit lands.
+;===============================================================
+
+; Guarded: standing / crouching / air
+[Statedef 150]
+type = S
+movetype = H
+physics = S
+ctrl = 0
+anim = 150
+
+[State 150, done]
+type = ChangeState
+trigger1 = Time >= GetHitVar(hittime)
+value = 0
+ctrl = 1
+
+[Statedef 151]
+type = C
+movetype = H
+physics = C
+ctrl = 0
+anim = 151
+
+[State 151, done]
+type = ChangeState
+trigger1 = Time >= GetHitVar(hittime)
+value = 11
+ctrl = 1
+
+[Statedef 152]
+type = A
+movetype = H
+physics = N
+ctrl = 0
+anim = 152
+
+[State 152, gravity]
+type = VelAdd
+trigger1 = 1
+y = Const(movement.yaccel)
+
+[State 152, land]
+type = ChangeState
+trigger1 = Vel Y > 0 && Pos Y >= 0
+value = 52
+
+[State 152, done]
+type = ChangeState
+trigger1 = Time >= GetHitVar(hittime)
+value = 5040
+ctrl = 1
+
+;---------------------------------------------------------------
+; Hit while standing
+[Statedef 5000]
+type = S
+movetype = H
+physics = S
+ctrl = 0
+
+[State 5000, done]
+type = ChangeState
+trigger1 = Time >= GetHitVar(hittime)
+value = 0
+ctrl = 1
+
+; Hit while crouching
+[Statedef 5010]
+type = C
+movetype = H
+physics = C
+ctrl = 0
+
+[State 5010, done]
+type = ChangeState
+trigger1 = Time >= GetHitVar(hittime)
+value = 11
+ctrl = 1
+
+; Hit in the air / launched
+[Statedef 5020]
+type = A
+movetype = H
+physics = N
+ctrl = 0
+
+[State 5020, gravity]
+type = VelAdd
+trigger1 = 1
+y = Const(movement.yaccel)
+
+[State 5020, fall anim]
+type = ChangeAnim
+trigger1 = GetHitVar(fall) && Vel Y > 0 && Anim != 5050
+value = 5050
+
+[State 5020, land fall]
+type = ChangeState
+trigger1 = GetHitVar(fall) && Vel Y > 0 && Pos Y >= 0
+value = 5100
+
+[State 5020, land no fall]
+type = ChangeState
+trigger1 = !GetHitVar(fall) && Vel Y > 0 && Pos Y >= 0
+value = 52
+
+[State 5020, recover]
+type = ChangeState
+trigger1 = !GetHitVar(fall) && Time >= GetHitVar(hittime)
+value = 5040
+ctrl = 1
+
+; Air recovery (control returned while airborne)
+[Statedef 5040]
+type = A
+movetype = I
+physics = N
+ctrl = 1
+anim = 41
+
+[State 5040, gravity]
+type = VelAdd
+trigger1 = 1
+y = Const(movement.yaccel)
+
+[State 5040, land]
+type = ChangeState
+trigger1 = Vel Y > 0 && Pos Y >= 0
+value = 52
+
+; Hit the ground after falling
+[Statedef 5100]
+type = L
+movetype = H
+physics = N
+ctrl = 0
+anim = 5100
+
+[State 5100, ground]
+type = PosSet
+trigger1 = Time = 0
+y = 0
+
+[State 5100, stop]
+type = VelSet
+trigger1 = Time = 0
+x = 0
+y = 0
+
+[State 5100, ko]
+type = ChangeState
+trigger1 = Time >= 1 && Life <= 0
+value = 5150
+
+[State 5100, lie]
+type = ChangeState
+trigger1 = Time >= 8
+value = 5110
+
+; Lying down
+[Statedef 5110]
+type = L
+movetype = I
+physics = N
+ctrl = 0
+anim = 5110
+
+[State 5110, up]
+type = ChangeState
+trigger1 = Time >= Const(data.liedown.time)
+value = 5120
+
+; Get up
+[Statedef 5120]
+type = S
+movetype = I
+physics = S
+ctrl = 0
+anim = 5120
+
+[State 5120, done]
+type = ChangeState
+trigger1 = Time >= 12
+value = 0
+ctrl = 1
+
+; Knocked out
+[Statedef 5150]
+type = L
+movetype = I
+physics = N
+ctrl = 0
+anim = 5150
+
+; Falling (used when a throw or custom state hands control back)
+[Statedef 5050]
+type = A
+movetype = H
+physics = N
+ctrl = 0
+anim = 5050
+
+[State 5050, gravity]
+type = VelAdd
+trigger1 = 1
+y = Const(movement.yaccel)
+
+[State 5050, fall]
+type = HitFallSet
+trigger1 = Time = 0
+value = 1
+
+[State 5050, land]
+type = ChangeState
+trigger1 = Vel Y > 0 && Pos Y >= 0
+value = 5100
+
+;---------------------------------------------------------------
+; Round flow states (as in Ikemen's common1)
+[Statedef 170]
+type = S
+ctrl = 0
+anim = 170
+velset = 0,0
+
+[State 170, 1]
+type = NotHitBy
+trigger1 = 1
+value = SCA
+time = 1
+
+[Statedef 175]
+type = S
+ctrl = 0
+velset = 0,0
+
+[State 175, 1]
+type = ChangeState
+trigger1 = Time = 0 && !AnimExist(175)
+value = 170
+
+[State 175, 2]
+type = ChangeAnim
+trigger1 = Time = 0
+value = 175
+
+[State 175, 3]
+type = NotHitBy
+trigger1 = 1
+value = SCA
+time = 1
+
+[Statedef 180]
+type = S
+ctrl = 0
+velset = 0,0
+
+[State 180, 1]
+type = ChangeAnim
+trigger1 = Time = 0 && AnimExist(180)
+value = 180
+
+[State 180, 2]
+type = NotHitBy
+trigger1 = 1
+value = SCA
+time = 1
+
+[Statedef 190]
+type = S
+ctrl = 0
+velset = 0,0
+
+[State 190, 1]
+type = ChangeAnim
+trigger1 = AnimExist(190)
+value = 190
+
+[State 190, 2]
+type = ChangeState
+trigger1 = Time = 0
+value = 191
+
+[Statedef 191]
+type = S
+ctrl = 0
+
+[State 191, 1]
+type = ChangeState
+trigger1 = Time = 0
+value = 0
+
+; Initialise at the start of each round
+[Statedef 5900]
+type = S
+
+[State 5900, 1]
+type = ChangeState
+trigger1 = RoundNo = 1
+value = 190
+
+[State 5900, 2]
+type = ChangeState
+trigger1 = 1
+value = 0
+
+;---------------------------------------------------------------
+; Guard states (port of Ikemen common1: 120 start, 130/131 stand/crouch guard, 132 air guard, 140 end).
+; Only used by characters that do not define these states themselves.
+[Statedef 120]
+type = U
+physics = U
+
+[State 120, hi to lo]
+type = StateTypeSet
+trigger1 = StateType = S && Command = "holddown"
+statetype = C
+physics = C
+
+[State 120, lo to hi]
+type = StateTypeSet
+trigger1 = StateType = C && Command != "holddown"
+statetype = S
+physics = S
+
+[State 120, anim]
+type = ChangeAnim
+trigger1 = Time = 0
+value = 120 + (StateType = C) + (StateType = A) * 2
+
+[State 120, physics]
+type = StateTypeSet
+trigger1 = Time = 0 && StateType = S
+physics = S
+[State 120, physics]
+type = StateTypeSet
+trigger1 = Time = 0 && StateType = C
+physics = C
+[State 120, physics]
+type = StateTypeSet
+trigger1 = Time = 0 && StateType = A
+physics = A
+
+[State 120, guarding]
+type = ChangeState
+trigger1 = AnimTime = 0
+value = 130 + (StateType = C) + (StateType = A) * 2
+
+[State 120, stop]
+type = ChangeState
+trigger1 = Command != "holdback" || !InGuardDist
+value = 140
+
+[Statedef 130]
+type = S
+physics = S
+
+[State 130, anim]
+type = ChangeAnim
+trigger1 = Anim != 130
+value = 130
+
+[State 130, crouch]
+type = ChangeState
+trigger1 = Command = "holddown"
+value = 131
+
+[State 130, stop]
+type = ChangeState
+trigger1 = Command != "holdback" || !InGuardDist
+value = 140
+
+[Statedef 131]
+type = C
+physics = C
+
+[State 131, anim]
+type = ChangeAnim
+trigger1 = Anim != 131
+value = 131
+
+[State 131, stand]
+type = ChangeState
+trigger1 = Command != "holddown"
+value = 130
+
+[State 131, stop]
+type = ChangeState
+trigger1 = Command != "holdback" || !InGuardDist
+value = 140
+
+[Statedef 132]
+type = A
+physics = N
+
+[State 132, anim]
+type = ChangeAnim
+trigger1 = Anim != 132
+value = 132
+
+[State 132, gravity]
+type = VelAdd
+trigger1 = 1
+y = Const(movement.yaccel)
+
+[State 132, land]
+type = VelSet
+trigger1 = Pos Y >= 0 && Vel Y > 0
+y = 0
+
+[State 132, land]
+type = PosSet
+trigger1 = Pos Y >= 0 && Vel Y > 0
+y = 0
+
+[State 132, land]
+type = ChangeState
+trigger1 = Pos Y >= 0 && Vel Y > 0
+value = IfElse(Command = "holdback" && InGuardDist, 130, 52)
+
+[State 132, stop]
+type = ChangeState
+trigger1 = Command != "holdback" || !InGuardDist
+value = 140
+
+[Statedef 140]
+type = U
+physics = U
+ctrl = 1
+
+[State 140, hi to lo]
+type = StateTypeSet
+trigger1 = StateType = S && Command = "holddown"
+statetype = C
+physics = C
+
+[State 140, lo to hi]
+type = StateTypeSet
+trigger1 = StateType = C && Command != "holddown"
+statetype = S
+physics = S
+
+[State 140, anim]
+type = ChangeAnim
+trigger1 = Time = 0
+value = 140 + (StateType = C) + (StateType = A) * 2
+
+[State 140, physics]
+type = StateTypeSet
+trigger1 = Time = 0 && StateType = S
+physics = S
+[State 140, physics]
+type = StateTypeSet
+trigger1 = Time = 0 && StateType = C
+physics = C
+[State 140, physics]
+type = StateTypeSet
+trigger1 = Time = 0 && StateType = A
+physics = A
+
+;---------------------------------------------------------------
+; Downed get-hit, bounce off the ground (port of Ikemen common1 5101).
+; Only used by characters whose 5100 hands over to 5101 without defining it.
+[Statedef 5101]
+type = L
+movetype = H
+physics = N
+
+[State 5101, anim]
+type = ChangeAnim
+trigger1 = Time = 0
+value = 5101
+
+[State 5101, bounce]
+type = HitFallVel
+trigger1 = Time = 0
+
+[State 5101, pos]
+type = PosSet
+trigger1 = Time = 0
+y = Const(movement.down.bounce.offset.y)
+
+[State 5101, pos x]
+type = PosAdd
+trigger1 = Time = 0
+x = Const(movement.down.bounce.offset.x)
+
+[State 5101, gravity]
+type = VelAdd
+trigger1 = Time > 0
+y = Const(movement.down.bounce.yaccel)
+
+[State 5101, land]
+type = ChangeState
+trigger1 = Vel Y > 0 && Pos Y >= Const(movement.down.bounce.groundlevel)
+value = 5110
+
+[State 5101, safety]
+type = ChangeState
+trigger1 = Time >= 30
+value = 5110
