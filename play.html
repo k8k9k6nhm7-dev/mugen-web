@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="theme-color" content="#0d0d10">
+<title>MUGEN-web</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0d0d10;color:#ddd;font:14px system-ui,sans-serif;touch-action:manipulation}
+header{padding:8px 12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#17171c}
+button,label.btn{background:#2d2d36;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 10px;font:inherit}
+html:fullscreen,body:fullscreen{background:#000}
+:fullscreen header,:fullscreen #log{display:none}
+:fullscreen canvas{margin:0 auto;width:min(100vw,calc(100vh*4/3));position:absolute;left:0;right:0;top:50%;transform:translateY(-50%)}
+canvas{display:block;margin:6px auto;width:min(100vw,calc((100vh - 120px)*4/3));image-rendering:pixelated;background:#000}
+#log{font:11px ui-monospace,monospace;color:#9a9;padding:0 12px;white-space:pre-wrap;max-height:80px;overflow:auto}
+.grp{display:contents}
+.tonly,.sec{display:none}
+
+/* ============ touch mode (body.touch): phone/tablet layout ============ */
+body.touch{position:fixed;inset:0;width:100%;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:none}
+body.touch canvas{margin:max(env(safe-area-inset-top),0px) auto 0;width:min(100vw,calc(100vh*4/3));width:min(100vw,calc(100dvh*4/3));touch-action:none}
+body.touch.landscape canvas{margin-top:0}
+body.touch:fullscreen canvas,body.touch :fullscreen canvas{position:static;transform:none}
+/* the settings sheet: the desktop header turned into a full-screen touch menu */
+body.touch header{display:none;position:fixed;inset:0;z-index:30;overflow:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:calc(env(safe-area-inset-top) + 8px) max(14px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 22px) max(14px,env(safe-area-inset-left));background:rgba(12,12,18,.98);flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:10px;font-size:16px;touch-action:pan-y}
+body.touch.sheet header{display:flex}
+body.touch .tonly{display:flex}
+body.touch .sec{display:block;margin:8px 2px 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#8a8aa0}
+body.touch .grp{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;align-items:stretch}
+body.touch .grp>*{min-width:0}
+body.touch header button,body.touch header label.btn,body.touch header select{min-height:48px;box-sizing:border-box;font-size:16px;border-radius:10px;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px 12px}
+body.touch header label.row{min-height:48px;display:flex;align-items:center;gap:10px;justify-content:space-between;padding:0 4px}
+body.touch header input[type=range]{width:55%!important;height:32px}
+body.touch header input[type=checkbox]{width:24px;height:24px}
+body.touch header .desk,body.touch #help{display:none}
+body.touch #sheethead{justify-content:space-between;align-items:center;font-size:20px;font-weight:600;padding:4px 2px}
+body.touch #sheethead button{min-width:96px;background:#3b6ee0;border-color:#5b8cff;font-weight:600}
+body.touch header .primary{background:#3b6ee0;border-color:#5b8cff;font-weight:600}
+body.touch #log{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 8px);z-index:40;max-width:min(92vw,560px);background:rgba(0,0,0,.82);color:#cfe;border-radius:10px;padding:8px 12px;font-size:12px;max-height:30vh;display:none;pointer-events:none}
+body.touch.toast #log{display:block}
+body.touch #sheethint{display:block;font-size:13px;color:#99a;line-height:1.4;padding:0 2px}
+body.touch .grp.wide{grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+body.touch header label.row select{min-width:0;max-width:60%;flex:0 1 auto}
+
+/* ============ on-screen controls ============ */
+.tui{display:none;position:fixed;inset:0;z-index:8;pointer-events:none;--u:clamp(34px,min(calc(var(--ts,1)*min(9.6vw,11.5vh)),11.2vw,14vh),92px);--u:clamp(34px,min(calc(var(--ts,1)*min(9.6vw,11.5dvh)),11.2vw,14dvh),92px);font-family:system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:none}
+body.touch .tui{display:block}
+body.touch.sheet .tui{display:none}
+.tfab{position:absolute;top:max(8px,env(safe-area-inset-top));min-width:44px;height:44px;padding:0 12px;border-radius:12px;background:rgba(18,18,26,.55);color:#fff;border:1px solid rgba(255,255,255,.28);font:600 15px system-ui;pointer-events:auto;touch-action:none;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+#tmenu{left:max(8px,env(safe-area-inset-left));font-size:20px}
+#tpause,#tback{right:max(8px,env(safe-area-inset-right));display:none}
+.tui.match #tpause{display:block}.tui.menu #tback{display:block}
+.tui.lefty #tmenu{left:auto;right:max(8px,env(safe-area-inset-right))}.tui.lefty #tpause,.tui.lefty #tback{right:auto;left:max(8px,env(safe-area-inset-left))}
+.tpad{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .22s ease,visibility 0s .22s}
+.tui.pad .tpad{opacity:var(--to,.7);visibility:visible;transition:opacity .22s ease}
+.tdpad{position:absolute;left:calc(max(env(safe-area-inset-left),0px) + var(--u)*.5);bottom:calc(max(env(safe-area-inset-bottom),0px) + var(--u)*.7);width:calc(var(--u)*4.3);height:calc(var(--u)*4.3);pointer-events:auto;touch-action:none;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.14) 0 34%,rgba(255,255,255,.07) 35% 100%);border:2px solid rgba(255,255,255,.3);box-sizing:border-box}
+.tdpad i{position:absolute;font-style:normal;color:rgba(255,255,255,.55);font-size:calc(var(--u)*.55);line-height:1;transition:color .06s,transform .06s}
+.tdpad i.on{color:#fff;transform:scale(1.25)}
+.tdpad .u{left:50%;top:7%;margin-left:-.5em}.tdpad .d{left:50%;bottom:7%;margin-left:-.5em}.tdpad .l{top:50%;left:8%;margin-top:-.5em}.tdpad .r{top:50%;right:8%;margin-top:-.5em}
+.tknob{position:absolute;left:50%;top:50%;width:calc(var(--u)*1.5);height:calc(var(--u)*1.5);margin:calc(var(--u)*-.75) 0 0 calc(var(--u)*-.75);border-radius:50%;background:rgba(255,255,255,.32);border:2px solid rgba(255,255,255,.6);pointer-events:none;transition:transform .05s}
+.tright{position:absolute;right:calc(max(env(safe-area-inset-right),0px) + var(--u)*.4);bottom:calc(max(env(safe-area-inset-bottom),0px) + var(--u)*.7);display:flex;flex-direction:column;align-items:flex-end;gap:calc(var(--u)*.35);pointer-events:none}
+.tui.lefty .tright{right:auto;left:calc(max(env(safe-area-inset-left),0px) + var(--u)*.4);align-items:flex-start}
+.tui.lefty .tdpad{left:auto;right:calc(max(env(safe-area-inset-right),0px) + var(--u)*.5)}
+.tbtns{display:grid;gap:calc(var(--u)*.22);pointer-events:none}
+.tchords,.tsys{display:flex;gap:calc(var(--u)*.22);pointer-events:none}
+.tb{pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center;width:calc(var(--u)*var(--bs,1.25));height:calc(var(--u)*var(--bs,1.25));border-radius:50%;background:rgba(255,255,255,.14);border:2px solid rgba(255,255,255,.42);color:#fff;font:700 calc(var(--u)*.5)/1 system-ui;box-sizing:border-box;transition:background .05s,transform .05s}
+.tb.wide{width:auto;min-width:calc(var(--u)*1.7);height:calc(var(--u)*.82);border-radius:calc(var(--u)*.41);padding:0 calc(var(--u)*.3);font-size:calc(var(--u)*.36);letter-spacing:.05em}
+.tb.chord{height:calc(var(--u)*.8);width:auto;min-width:calc(var(--u)*1.2);border-radius:calc(var(--u)*.4);font-size:calc(var(--u)*.36);padding:0 calc(var(--u)*.25)}
+.tb.dn{background:rgba(255,255,255,.55);transform:scale(.93)}
+.tb.mv{background:rgba(70,110,230,.35)}
+.tmoves{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(max(env(safe-area-inset-bottom),0px) + var(--u)*.7);width:min(94vw,560px);max-height:48vh;max-height:48dvh;overflow:auto;-webkit-overflow-scrolling:touch;display:none;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;padding:10px;border-radius:14px;background:rgba(10,10,18,.92);border:1px solid rgba(255,255,255,.25);pointer-events:auto;touch-action:pan-y;z-index:3}
+.tui.mvopen .tmoves{display:grid}
+.tmoves .hd{grid-column:1/-1;font:600 13px system-ui;color:#9ab;display:flex;justify-content:space-between;align-items:center}
+.tmoves button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:52px;padding:8px 10px;border-radius:10px;background:#262a3a;border:1px solid #4a5170;color:#fff;font:600 13px system-ui;text-align:left;touch-action:manipulation}
+.tmoves button small{font:500 14px ui-monospace,monospace;color:#9cf;letter-spacing:.02em;white-space:nowrap}
+.tmoves button:active{background:#3b6ee0}
+.tempty{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;color:#cfd;font:600 18px system-ui;display:none;pointer-events:none;width:min(86vw,420px)}
+.tempty button{pointer-events:auto;margin-top:14px;min-height:56px;padding:0 26px;font:700 18px system-ui;border-radius:14px;background:#3b6ee0;border:1px solid #5b8cff;color:#fff}
+.tui.none .tempty{display:block}
+@media (orientation:portrait){
+  body.touch canvas{margin-top:calc(max(env(safe-area-inset-top),0px) + 54px)}
+  .tdpad{bottom:calc(max(env(safe-area-inset-bottom),0px) + var(--u)*2.2)}
+  .tright{bottom:calc(max(env(safe-area-inset-bottom),0px) + var(--u)*2.2)}
+  .tmoves{bottom:calc(max(env(safe-area-inset-bottom),0px) + var(--u)*8)}
+}
+</style></head><body>
+<header>
+  <div id="sheethead" class="tonly"><span>MUGEN-web</span><button id="sheetclose" type="button">Done</button></div>
+  <div id="sheethint" class="tonly">Add your own MUGEN content as <b>.zip</b> files: characters, a lifebar, stages or a screenpack. The type is detected automatically. Everything stays on this device.</div>
+  <div class="sec">Add content</div>
+  <div class="grp">
+    <label class="btn primary" id="addlbl">Add zip files<input id="addzip" type="file" accept=".zip,application/zip,application/x-zip-compressed" multiple hidden></label>
+    <button class="btn" id="mpbtn" type="button" title="Click: choose a screenpack .zip · Shift-click: choose a folder · or drop either onto the page">Screenpack</button>
+    <button class="btn" id="menu" type="button" hidden>Screenpack menu</button>
+  </div>
+  <div class="sec desk">Or pick individually</div>
+  <div class="grp desk">
+    <label class="btn">Player 1 zip<input id="zip1" type="file" accept=".zip" hidden></label>
+    <label class="btn">Player 1 folder<input id="dir1" type="file" webkitdirectory hidden></label>
+    <label class="btn">Player 2 zip<input id="zip2" type="file" accept=".zip" hidden></label>
+    <label class="btn">Player 2 folder<input id="dir2" type="file" webkitdirectory hidden></label>
+    <label class="btn">Lifebar folder<input id="lbdir" type="file" webkitdirectory hidden></label>
+    <label class="btn">Lifebar zip<input id="lbzip" type="file" accept=".zip" hidden></label>
+    <label class="btn">Stage folder<input id="stdir" type="file" webkitdirectory hidden></label>
+    <label class="btn">Stage zip<input id="stzip" type="file" accept=".zip" hidden></label>
+    <input id="mpzip" type="file" accept=".zip" hidden><input id="mpdir" type="file" webkitdirectory hidden>
+  </div>
+  <div class="sec">Match</div>
+  <div class="grp wide">
+    <button class="btn" id="stclear" type="button">No stage</button>
+    <label class="row">P2 <select id="ai"><option value="stand">stands</option><option value="human">Human (2P keyboard)</option><option value="cpu">CPU (AI)</option><option value="watch">Watch: AI vs AI</option><option value="block">blocks (stand)</option><option value="cblock">blocks (crouch)</option><option value="jump">jumps</option><option value="crouch">crouches</option></select></label>
+    <label class="row">AI level <select id="ailv"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
+    <button id="reset" type="button">Restart match</button>
+  </div>
+  <div class="sec">Display and sound</div>
+  <div class="grp wide">
+    <button class="btn" id="fs" type="button" title="Fullscreen (Alt+Enter)">Fullscreen</button>
+    <label class="row desk"><span>debug</span><input id="dbg" type="checkbox"></label>
+    <label class="row"><span>Volume</span><input id="vol" type="range" min="0" max="100" value="60" style="width:70px"></label>
+  </div>
+  <div class="sec tonly">Touch controls</div>
+  <div class="grp wide tonly" id="tset">
+    <label class="row"><span>Size</span><select id="tsize"><option value="0.8">Small</option><option value="1" selected>Medium</option><option value="1.25">Large</option><option value="1.5">Huge</option></select></label>
+    <label class="row"><span>Opacity</span><input id="topac" type="range" min="25" max="100" value="70"></label>
+    <label class="row"><span>Left-handed layout</span><input id="tlefty" type="checkbox"></label>
+    <label class="row"><span>Vibration</span><input id="thaptic" type="checkbox" checked></label>
+    <label class="row"><span>Special-move list</span><input id="tmoveopt" type="checkbox" checked></label>
+    <label class="row"><span>Touch controls</span><select id="tmode"><option value="auto">Auto</option><option value="on">Always on</option><option value="off">Off</option></select></label>
+  </div>
+  <span id="help" class="desk">1P: arrows/WASD · Z X C = a b c · Q E R = x y z (2P mode: P1 WASD + F G H / R T Y, P2 arrows + J K L / U I O) · Esc = pause menu · F2 = screenpack menu · F3 = P2 mode · F7/F8 = AI level · Tag matches: Space = swap (P1 alone) · B / N = swap fwd / back (2P mode: P1 B N, P2 . ,) · Controller: D-pad/stick, X Y RB = a b c, A B RT = x y z, Start, LB/LT = tag, Back = menu · F9 = touch controls · Tab/Enter reach the buttons above · Alt+Enter = fullscreen · drop or paste (Cmd/Ctrl+V) a zip or folder to load it · Pause = pause · F4 = restart round · on the select screen A/B/C/X/Y/Z pick colours 1-6 (hold Start for 7-12)</span>
+</header>
+<canvas id="cv" width="960" height="720"></canvas>
+<div id="log"></div>
+<div id="tui" class="tui"></div>
+<script type="module" src="js/play.js"></script>
+</body></html>

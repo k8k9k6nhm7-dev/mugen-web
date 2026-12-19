@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MUGEN-web: character viewer</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;font:14px system-ui,sans-serif;background:#111;color:#ddd}
+header{padding:10px 14px;background:#1b1b1f;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button,select,label.btn{background:#2d2d36;color:#eee;border:1px solid #444;border-radius:6px;padding:6px 10px;font:inherit}
+main{display:flex;flex-wrap:wrap;gap:12px;padding:12px}
+canvas{background:#2a2a35;image-rendering:pixelated;border-radius:6px;max-width:100%}
+#log{white-space:pre-wrap;font:12px ui-monospace,monospace;color:#9a9;padding:0 14px}
+#list{max-height:340px;overflow:auto;min-width:160px}
+#list div{padding:2px 6px;cursor:pointer}#list div:hover{background:#333}
+</style></head><body>
+<header>
+  <label class="btn">Open character .zip<input id="zip" type="file" accept=".zip" hidden></label>
+  <label class="btn">Open character folder<input id="dir" type="file" webkitdirectory hidden></label>
+  <select id="pal"></select>
+  <label><input id="boxes" type="checkbox" checked> hitboxes</label>
+  <span id="name"></span>
+</header>
+<div id="log">Load a MUGEN character (zip or folder). Files stay on this device.</div>
+<main>
+  <canvas id="view" width="480" height="400"></canvas>
+  <div><div>Animations</div><div id="list"></div></div>
+</main>
+<script type="module" src="js/viewer.js"></script>
+</body></html>
