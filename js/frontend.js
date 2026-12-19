@@ -1,0 +1,505 @@
+// Title menu and character select driven by a loaded motif. Cursor movement, cell layout and drawing order follow
+// Ikemen GO (external/script/start.lua: f_cellMovement, f_drawCursor, f_updateDrawList, f_selectScreen).
+import { spriteToImageData, parseAct } from './sff.js';
+import { nums } from './motif.js';
+import { OptionsScreen } from './options.js';
+
+const MODES = [
+  { key: 'versus', label: 'VS MODE', title: 'VERSUS MODE', both: true },
+  { key: 'training', label: 'TRAINING', title: 'TRAINING', both: false },
+  { key: 'watch', label: 'WATCH', title: 'WATCH MODE', both: false, watch: true },
+  { key: 'options', label: 'OPTIONS', title: 'OPTIONS', options: true },
+];
+// Palettes ("colours") a character offers: 1 plus every palN present (act file or SFF v2 palette 1,N)
+export function validPals(ch) {
+  const out = [];
+  for (let i = 1; i <= 12; i++) if (i === 1 || (ch.palFiles && ch.palFiles[i]) || (ch.sff.palMap && ch.sff.palMap.get('1,' + i))) out.push(i);
+  return out;
+}
+// Ikemen main.f_btnPalNo: a b c x y z = 1..6, +6 with Start held; validatePal then walks forward to the next palette that exists
+export function palFromButtons(e, start) {
+  const bits = [16, 32, 64, 128, 256, 512]; let n = 0;
+  for (let i = 0; i < 6; i++) if (e & bits[i]) { n = i + 1; break; }
+  return n ? n + (start ? 6 : 0) : 0;
+}
+export function pickPal(ch, wanted, avoid) {
+  const v = validPals(ch); let p = wanted || 1;
+  for (let k = 0; k < 12; k++) { if (v.includes(p)) break; p = p % 12 + 1; }
+  if (avoid === p && v.length > 1) p = v[(v.indexOf(p) + 1) % v.length];
+  return p;
+}
+const pad3 = a => [a[0], a[1] || 0, a[2] || 0];
+const m0W = m => m.W;
+const BTN = 1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 1024;
+
+const RANDOM = { random: true, name: 'Random' };
+
+export class FrontEnd {
+  // roster: array of loaded characters ({ name, ch }). onStart(mode, chP1, chP2)
+  constructor(motif, audio, input, getRoster, onStart) {
+    this.m = motif; this.audio = audio; this.input = input; this.getRoster = getRoster; this.onStart = onStart;
+    this.active = false; this.state = 'title'; this.t = 0; this.fade = 0; this.fadeDir = 0; this.fadeLen = 10; this.next = null;
+    this.prev = [0, 0, 0]; this.hold = [0, 0, 0]; this.bgm = null; this.bgmKind = null; this.pimg = new WeakMap();
+    const T = motif.title, S = motif.select;
+    this.menu = {
+      pos: nums(T.get('menu.pos')), font: nums(T.get('menu.item.font')), act: nums(T.get('menu.item.active.font')), spacing: nums(T.get('menu.item.spacing')),
+      box: nums(T.get('menu.boxcursor.coords')), boxOn: T.get('menu.boxcursor.visible') !== '0',
+      move: nums(T.get('cursor.move.snd')), done: nums(T.get('cursor.done.snd')), cancel: nums(T.get('cancel.snd')),
+    };
+    this.items = MODES.map(m => ({ ...m, label: (T.get('menu.itemname.' + m.key) || m.label).replace(/^"|"$/g, '') }));
+    this.sel = 0; this.opt = new OptionsScreen(this);
+    const n = (k, d) => { const v = nums(S.get(k)); return v.length ? v : d; };
+    // [VS Screen] (Ikemen motif.go vs_screen): time counts after the fade-in, p1/p2 portrait + name, match text
+    const VS = motif.sec('VS Screen'), nv = (k, d) => { const v = nums(VS.get(k)); return v.length ? v : d; };
+    this.V = {
+      time: parseInt(VS.get('time') || '150', 10), fadeIn: parseInt(VS.get('fadein.time') || '15', 10), fadeOut: parseInt(VS.get('fadeout.time') || '15', 10),
+      match: { text: (VS.get('match.text') || 'Match %i').replace(/^"|"$/g, ''), off: nv('match.offset', [motif.W / 2, 20]), font: nv('match.font', [1, 0, 0]) },
+      p: [1, 2].map(i => { const q = 'p' + i + '.'; return {
+        spr: nv(q + 'spr', [9000, 1]), spacing: (v => v.length ? [v[0], v[1] ?? 0] : null)(nums(VS.get(q + 'spacing'))), off: nv(q + 'offset', [0, 0]), facing: parseInt(VS.get(q + 'facing') || (i === 1 ? '1' : '-1'), 10), scale: nv(q + 'scale', [1, 1]), win: nv(q + 'window', null),
+        nameOff: nv(q + 'name.offset', [0, 0]), nameSp: nv(q + 'name.spacing', [0, 25]), nameFont: nv(q + 'name.font', [1, 0, i === 1 ? 1 : -1]),
+      }; }),
+    };
+    // [Victory Screen] (Ikemen motif.go victory_screen): winner portrait, name and quote text; skipped when the section is missing or enabled = 0
+    const VC = motif.sec('Victory Screen'), vc = (k, d) => { const v = nums(VC.get(k)); return v.length ? v : d; }, vt = (k, d) => (VC.get(k) || d).replace(/^"|"$/g, '');
+    this.VC = {
+      enabled: VC.get('enabled') !== undefined && parseInt(VC.get('enabled'), 10) !== 0, time: parseInt(VC.get('time') || '300', 10), fadeIn: parseInt(VC.get('fadein.time') || '8', 10), fadeOut: parseInt(VC.get('fadeout.time') || '15', 10),
+      spr: vc('p1.spr', [9000, 1]), off: vc('p1.offset', [0, 0]), facing: parseInt(VC.get('p1.facing') || '1', 10), scale: vc('p1.scale', [1, 1]), win: vc('p1.window', null),
+      nameOff: vc('p1.name.offset', [20, 348]), nameFont: pad3(vc('p1.name.font', [1, 0, 1])),
+      qText: vt('winquote.text', 'Winner!'), qOff: vc('winquote.offset', [20, 369]), qFont: pad3(vc('winquote.font', [1, 0, 1])), qScale: vc('winquote.scale', [1, 1]), qWin: vc('winquote.window', null), qSp: vc('winquote.textspacing', [0, 0]),
+    };
+    this.matchNo = 0;
+    this.TM_ITEMS = [{ key: 'single', label: 'Single' }, { key: 'simul', label: 'Simul' }, { key: 'turns', label: 'Turns' }, { key: 'tag', label: 'Tag' }];
+    this.TM_MAX = 4;
+    this.S = {
+      rows: parseInt(S.get('rows') || '2', 10), cols: parseInt(S.get('columns') || '5', 10), wrap: S.get('wrapping') !== '0', pos: n('pos', [0, 0]),
+      empty: S.get('showemptyboxes') !== '0', moveEmpty: S.get('moveoveremptyboxes') !== '0', size: n('cell.size', [29, 29]), spacing: (v => [v[0], v[1] ?? v[0]])(n('cell.spacing', [2, 2])),
+      bg: n('cell.bg.spr', [150, 0]), bgScale: n('cell.bg.scale', [1, 1]),
+      portrait: n('portrait.spr', [9000, 0]), pOff: n('portrait.offset', [0, 0]), pScale: n('portrait.scale', [1, 1]),
+      title: { off: n('title.offset', [0, 0]), font: n('title.font', [1, 0, 0]) },
+      // Ikemen motif.go [Select Info] stage.*: text "Stage %i: %s", random text, active/active2 blink every switchtime, done font + sound
+      stage: {
+        pos: n('stage.pos', [m0W(motif) / 2, motif.H - 20]), active: pad3(n('stage.active.font', [1, 0, 0])), active2: pad3(n('stage.active2.font', n('stage.active.font', [1, 0, 0]))),
+        done: pad3(n('stage.done.font', n('stage.active.font', [1, 0, 0]))), switchtime: parseInt(S.get('stage.active.switchtime') || '2', 10),
+        text: (S.get('stage.text') || 'Stage %i: %s').replace(/^"|"$/g, ''), random: (S.get('stage.random.text') || 'Stage: Random').replace(/^"|"$/g, ''),
+        randomselect: parseInt(S.get('stage.randomselect') || '1', 10), moveSnd: n('stage.move.snd', [-1, 0]), doneSnd: n('stage.done.snd', [-1, 0]),
+      },
+      random: { spr: n('cell.random.spr', null), sc: n('cell.random.scale', [1, 1]), switch: parseInt(S.get('cell.random.switchtime') || '4', 10) },
+      tm: [1, 2].map(i => { const q = 'p' + i + '.teammenu.'; return {
+        pos: n(q + 'pos', [i === 1 ? 2 : motif.W - 3, 25]), bg: parseInt(S.get(q + 'bg.anim') || '-1', 10),
+        selfT: { font: n(q + 'selftitle.font', [1, 0, i === 1 ? 1 : -1]), text: (S.get(q + 'selftitle.text') || 'TEAM MODE').replace(/^"|"$/g, '') },
+        enemyT: { font: n(q + 'enemytitle.font', [1, 0, i === 1 ? 1 : -1]), text: (S.get(q + 'enemytitle.text') || 'ENEMY MODE').replace(/^"|"$/g, '') },
+        mv: n(q + 'move.snd', [100, 0]), vsnd: n(q + 'value.snd', [100, 0]), done: n(q + 'done.snd', [100, 1]),
+        off: n(q + 'item.offset', [0, 30]), sp: n(q + 'item.spacing', [0, 30]), font: n(q + 'item.font', [1, 0, i === 1 ? 1 : -1]), act: n(q + 'item.active.font', [1, 3, i === 1 ? 1 : -1]), act2: n(q + 'item.active2.font', n(q + 'item.active.font', [1, 3, 1])),
+        cur: { off: n(q + 'item.cursor.offset', [-10, -3]), anim: parseInt(S.get(q + 'item.cursor.anim') || '-1', 10), sc: n(q + 'item.cursor.scale', [1, 1]) },
+        ic: { off: n(q + 'value.icon.offset', [100, 0]), spr: n(q + 'value.icon.spr', null), sc: n(q + 'value.icon.scale', [1, 1]), eoff: n(q + 'value.empty.icon.offset', [100, 0]), espr: n(q + 'value.empty.icon.spr', null), esc: n(q + 'value.empty.icon.scale', [1, 1]), spacing: n(q + 'value.spacing', [i === 1 ? 15 : -15, 0]) },
+      }; }),
+      tmWrap: S.get('teammenu.move.wrapping') !== '0',
+      cancelSnd: n('cancel.snd', [100, 2]), fadeIn: parseInt(S.get('fadein.time') || '10', 10), fadeOut: parseInt(S.get('fadeout.time') || '10', 10),
+      p: [1, 2].map(i => {
+        const p = 'p' + i + '.';
+        return {
+          start: n(p + 'cursor.startcell', [0, i === 1 ? 0 : 0]), act: parseInt(S.get(p + 'cursor.active.anim') || '-1', 10), actScale: n(p + 'cursor.active.scale', [1, 1]),
+          done: n(p + 'cursor.done.spr', [-1, 0]), doneScale: n(p + 'cursor.done.scale', [1, 1]), doneOff: n(p + 'cursor.done.offset', [0, 0]),
+          moveSnd: n(p + 'cursor.move.snd', [100, 0]), doneSnd: n(p + 'cursor.done.snd', [100, 1]),
+          face: n(p + 'face.spr', [9000, 1]), faceOff: n(p + 'face.offset', [0, 0]), faceScale: n(p + 'face.scale', [1, 1]), faceFacing: parseInt(S.get(p + 'face.facing') || '1', 10), faceWin: n(p + 'face.window', null),
+          nameOff: n(p + 'name.offset', [0, 0]), nameFont: n(p + 'name.font', [1, 0, 0]), nameSp: n(p + 'name.spacing', [0, 25]),
+        };
+      }),
+    };
+  }
+
+  // ---- lifecycle
+  sync() { const a = this.input.mask(0, true), b = this.input.mask(1, true); this.prev = [a, b, a | b]; this.hold = [0, 0, 0]; }
+  open() { this.active = true; this.sync(); this.goTitle(); }
+  close() { this.active = false; this.stopBgm(); }
+  // victory screen after a match: info = { entry, pal, name, quote }. Any button skips; then back to the title.
+  openVictory(info) {
+    this.active = true; this.sync(); this.vic = info; this.state = 'victory'; this.t = -this.VC.fadeIn; this.leaving = false; this.m.resetBG(this.m.victoryBG);
+    this.stopBgm(); this.startFade(-1, this.VC.fadeIn); this.playBgm('title');
+  }
+  tickVictory() {
+    this.m.tickBG(this.m.victoryBG);
+    const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
+    this.esc = false; const skip = this.tapSkip; this.tapSkip = false;
+    if (this.leaving) return;
+    if (this.t >= this.VC.time || (this.t >= 20 && (skip || (e & (BTN & ~15))))) { this.leaving = true; this.startFade(1, this.VC.fadeOut, () => this.goTitle()); }
+  }
+  // word wrap to a pixel width in motif units
+  wrap(spec, text, maxW, sx) {
+    const out = [];
+    for (const para of String(text).split('\n')) {
+      let line = '';
+      for (const w of para.split(/\s+/)) { const t = line ? line + ' ' + w : w; if (line && this.m.fontWidth(spec, t) * sx > maxW) { out.push(line); line = w; } else line = t; }
+      out.push(line);
+    }
+    return out;
+  }
+  drawVictory(ctx) {
+    const m = this.m, V = this.VC, v = this.vic; m.drawBG(ctx, m.victoryBG, 0); if (!v) return;
+    const im = this.portrait(v.entry, V.spr[1], v.pal);
+    if (im) {
+      const kk = this.resFix(v.entry); ctx.save();
+      if (V.win) { ctx.beginPath(); ctx.rect(V.win[0], V.win[1], V.win[2] - V.win[0] + 1, V.win[3] - V.win[1] + 1); ctx.clip(); }
+      ctx.translate(V.off[0], V.off[1]); ctx.scale(V.facing * V.scale[0] * kk, V.scale[1] * kk); ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore();
+    }
+    m.font(ctx, V.nameFont, v.name, V.nameOff[0], V.nameOff[1]);
+    // the pack may name a font it doesn't ship (this one asks for font 5): fall back to the name font
+    const qf = m.fonts.has(V.qFont[0]) ? V.qFont : [m.fonts.has(V.nameFont[0]) ? V.nameFont[0] : [...m.fonts.keys()][0], 0, V.qFont[2]];
+    const [sx, sy] = V.qScale, w = V.qWin, maxW = w ? w[2] - w[0] - (V.qOff[0] - w[0]) : m.W - V.qOff[0] * 2, lh = V.qSp[1] || 22 * sy;
+    ctx.save(); if (w) { ctx.beginPath(); ctx.rect(w[0], Math.min(w[1], w[3]), w[2] - w[0] + 1, Math.abs(w[3] - w[1]) + 1); ctx.clip(); }
+    this.wrap(qf, v.quote || V.qText, maxW, sx).forEach((ln, i) => m.font(ctx, qf, ln, V.qOff[0], V.qOff[1] + i * lh, sx, sy));
+    ctx.restore();
+    m.drawBG(ctx, m.victoryBG, 1);
+  }
+  goTitle() { this.state = 'title'; this.t = 0; this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); this.playBgm('title'); }
+  goSelect(mode) {
+    this.sync(); this.mode = mode; this.state = 'select'; this.t = 0; this.m.resetBG(this.m.selectBG);
+    const S = this.S;
+    this.c = [0, 1].map(i => ({ row: Math.min(S.rows - 1, S.p[i].start[0] || 0), col: Math.min(S.cols - 1, S.p[i].start[1] || 0), done: false, pick: null, picks: [], pal: 1 }));
+    // team menu first (Ikemen start.f_teamMenu): item = Single / Simul / Turns, left/right sets the team size (2..4) per side
+    this.tm = [0, 1].map(() => ({ item: 0, val: [1, 2, 2, 2], done: false }));
+    this.team = [{ mode: 'single', n: 1 }, { mode: 'single', n: 1 }];
+    this.startFade(-1, S.fadeIn); this.playBgm('select');
+    this.finish = 0; this.stg = null; this.stageEntry = null;
+  }
+  // versus screen (Ikemen start.f_selectVersus): fade in, show both portraits and names for V.time ticks, any human button skips
+  goVersus() {
+    this.sync(); this.state = 'versus'; this.t = -this.V.fadeIn; this.matchNo++; this.leaving = false; this.m.resetBG(this.m.versusBG);
+    this.stopBgm(); this.startFade(-1, this.V.fadeIn); this.playBgm('vs');
+  }
+  startMatch() {
+    const sel = this.c.map((c, i) => ({ mode: this.team[i].mode, picks: c.picks.map(p => ({ entry: p.entry, pal: p.pal })) }));
+    this.close(); this.onStart(this.mode, sel[0].picks[0].entry.ch, sel[1].picks[0].entry.ch, sel[0].picks[0].pal, sel[1].picks[0].pal, this.stageEntry, sel);
+  }
+  tickVersus() {
+    this.m.tickBG(this.m.versusBG);
+    const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
+    this.esc = false; const skip = this.tapSkip; this.tapSkip = false;
+    if (this.leaving) return;
+    if (this.t >= this.V.time || (this.t >= 0 && (skip || (e & (BTN & ~15))))) { this.leaving = true; this.startFade(1, this.V.fadeOut, () => this.startMatch()); }
+  }
+  startFade(dir, len, then) { this.fadeDir = dir; this.fadeLen = Math.max(1, len); this.fade = dir < 0 ? 1 : 0; this.next = then || null; }
+  async playBgm(kind) {
+    if (this.bgmKind === kind) return;
+    this.stopBgm(); this.bgmKind = kind;
+    const spec = this.m.music[kind]; if (!spec) return;
+    const url = await this.m.musicUrl(spec); if (!url || this.bgmKind !== kind) return;
+    const a = new Audio(url); a.loop = spec.loop; a.volume = Math.min(1, spec.vol * 0.5 * (this.audio.muted ? 0 : this.audio.volume / 0.6));
+    this.bgm = a; a.play().catch(() => {});
+  }
+  stopBgm() { if (this.bgm) { this.bgm.pause(); this.bgm = null; } this.bgmKind = null; }
+  snd(v) { if (v && v.length >= 2) this.audio.play(this.m.snd, v[0], v[1], { owner: 'motif' }); }
+
+  // ---- roster helpers
+  // the characters, then one Random cell right after the last of them
+  slots() { const r = this.getRoster(); const n = this.S.rows * this.S.cols; return Array.from({ length: n }, (_, i) => r[i] || (i === r.length && r.length ? RANDOM : null)); }
+  // the entry shown for a cell: a Random cell cycles through the roster like Ikemen's random portrait
+  shown(e) { if (!e || !e.random) return e; const r = this.getRoster(); return r.length ? r[Math.floor(this.t / Math.max(1, this.S.random.switch)) % r.length] : null; }
+  cellXY(col, row) { const S = this.S; return [S.pos[0] + col * (S.size[0] + S.spacing[0]), S.pos[1] + row * (S.size[1] + S.spacing[1])]; }
+  portrait(entry, no, pal = 1) {
+    let m = this.pimg.get(entry); if (!m) this.pimg.set(entry, m = new Map());
+    const key = no + ':' + pal;
+    if (m.has(key)) return m.get(key);
+    const sp = entry.ch.sff.sprites.get('9000,' + no); let c = null;
+    if (sp && sp.w) {
+      const f = pal > 1 && entry.ch.palFiles && entry.ch.palFiles[pal], po = pal > 1 && entry.ch.sff.palMap && entry.ch.sff.palMap.get('1,' + pal);
+      const id = spriteToImageData(sp, f ? parseAct(f) : po || null); c = document.createElement('canvas'); c.width = id.width; c.height = id.height; c.getContext('2d').putImageData(id, 0, 0); c.sp = sp; }
+    m.set(key, c); return c;
+  }
+  // character scale to motif units: portraitscale * motif width / char localcoord width (Ikemen motif.go)
+  resFix(entry) { return (entry.ch.ls || 1) * this.m.W / 320; }
+
+  // ---- input
+  edge(i, mask, rep = true) {
+    const was = this.prev[i]; let hit = mask & ~was;
+    if (mask === was && mask) { this.hold[i]++; if (rep && this.hold[i] > 14 && (this.hold[i] - 14) % 5 === 0) hit = mask; } else this.hold[i] = 0;
+    this.prev[i] = mask; return hit;
+  }
+  tick() {
+    if (!this.active) return;
+    this.t++;
+    if (this.fadeDir) { this.fade += this.fadeDir / this.fadeLen; if (this.fadeDir < 0 && this.fade <= 0) { this.fade = 0; this.fadeDir = 0; } if (this.fadeDir > 0 && this.fade >= 1) { this.fade = 1; this.fadeDir = 0; const nx = this.next; this.next = null; if (nx) nx(); } }
+    this.m.tickRunners();
+    if (this.state === 'options') { this.m.tickBG(this.m.titleBG); this.opt.tick(); if (this.esc) { this.esc = false; this.back(); } }
+    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
+  }
+  tickTitle() {
+    const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
+    if (this.fadeDir > 0) return;
+    if (e & 1) this.move(-1); else if (e & 2) this.move(1);
+    else if (e & (BTN & ~15)) this.pick(this.sel);
+    if (this.kbd) this.kbd = 0;
+  }
+  move(d) { this.sel = (this.sel + d + this.items.length) % this.items.length; this.snd(this.menu.move); }
+  pick(i) { this.sel = i; this.snd(this.menu.done); this.startFade(1, this.fadeLen, () => (this.items[i].options ? this.goOptions() : this.goSelect(this.items[i]))); }
+  goOptions() { this.sync(); this.state = 'options'; this.t = 0; this.opt.enter(); this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); }
+  back() {
+    if (this.state === 'options') { if (this.opt.back()) return; this.snd(this.menu.cancel); this.startFade(1, this.fadeLen, () => this.goTitle()); return; }
+    if (this.state === 'select') {
+      if (this.stg) { if (this.stg.done) return; this.stg = null; this.c[1].done = false; this.c[1].pick = null; this.snd(this.S.cancelSnd); return; }
+      if (this.tm && !this.tm.every(x => x.done)) {
+        const k = this.tm[1].done ? 1 : this.tm[0].done ? 0 : -1;
+        if (k >= 0) { this.tm[k].done = false; this.snd(this.S.cancelSnd); return; }
+        this.snd(this.S.cancelSnd); this.startFade(1, this.S.fadeOut, () => this.goTitle()); return;
+      }
+      const un = [1, 0].find(k => this.c[k].picks.length);
+      if (un !== undefined) { const c = this.c[un]; c.picks.pop(); c.done = false; c.pick = null; this.finish = 0; this.snd(this.S.cancelSnd); return; }
+      if (this.tm && this.tm.every(x => x.done)) { this.tm.forEach(x => { x.done = false; }); this.snd(this.S.cancelSnd); return; }
+      this.snd(this.S.cancelSnd); this.startFade(1, this.S.fadeOut, () => this.goTitle());
+    }
+  }
+  // which player's input moves cursor i: in training mode P1's keys drive both (P1 first, then the dummy)
+  tickSelect() {
+    const S = this.S, slots = this.slots();
+    const m0 = this.input.mask(0, true), m1 = this.input.mask(1, true);
+    const e0 = this.edge(0, m0), e1 = this.edge(1, m1);
+    if (this.tm && !this.tm.every(x => x.done)) { this.tickTeam(e0, e1); return; }
+    if (this.finish) { if (--this.finish <= 0) { this.finish = 0; this.startFade(1, S.fadeOut, () => this.goVersus()); } return; }
+    if (this.stg) { this.tickStage(); return; }
+    if (this.fadeDir > 0) return;
+    const solo = !this.mode.both;
+    const drive = i => (solo ? (i === 0 || this.c[0].done ? e0 | e1 : 0) : i === 0 ? e0 : e1);
+    for (let i = 0; i < 2; i++) {
+      const c = this.c[i]; if (c.done) continue;
+      if (solo && i === 1 && !this.c[0].done) continue;
+      const e = drive(i);
+      if (i === 1 && solo && this.justDone) { this.justDone = false; continue; }
+      if (e & 1) this.cell(c, 'U', i); else if (e & 2) this.cell(c, 'D', i); else if (e & 4) this.cell(c, 'L', i); else if (e & 8) this.cell(c, 'R', i);
+      if (e & (BTN & ~15)) this.confirm(i, slots, palFromButtons(e, (m0 | m1) & 1024));
+    }
+    if (this.esc) { this.esc = false; this.back(); }
+  }
+  // ---- team menu
+  tickTeam(e0, e1) {
+    if (this.fadeDir > 0) return;
+    const solo = !this.mode.both, T = this.tm, S = this.S;
+    for (let i = 0; i < 2; i++) {
+      const t = T[i]; if (t.done) continue;
+      if (solo && i === 1 && !T[0].done) continue;
+      if (i === 1 && solo && this.justDoneTm) { this.justDoneTm = false; continue; }
+      const e = solo ? e0 | e1 : i === 0 ? e0 : e1, P = S.tm[i], n = this.TM_ITEMS.length;
+      if (e & 1) this.tmMove(i, -1); else if (e & 2) this.tmMove(i, 1);
+      else if (e & 4) this.tmVal(i, -1); else if (e & 8) this.tmVal(i, 1);
+      else if (e & (BTN & ~15)) this.tmDone(i);
+    }
+    if (this.esc) { this.esc = false; this.back(); }
+  }
+  tmMove(i, d) { const t = this.tm[i], n = this.TM_ITEMS.length; let k = t.item + d; if (k < 0) k = this.S.tmWrap ? n - 1 : 0; if (k >= n) k = this.S.tmWrap ? 0 : n - 1; if (k !== t.item) { t.item = k; this.snd(this.S.tm[i].mv); } }
+  tmVal(i, d) { const t = this.tm[i]; if (!t.item) return; const v = Math.max(2, Math.min(this.TM_MAX, t.val[t.item] + d)); if (v !== t.val[t.item]) { t.val[t.item] = v; this.snd(this.S.tm[i].vsnd); } }
+  tmDone(i) {
+    const t = this.tm[i], it = this.TM_ITEMS[t.item]; t.done = true; this.snd(this.S.tm[i].done);
+    this.team[i] = { mode: it.key, n: t.item ? t.val[t.item] : 1 };
+    if (i === 0) this.justDoneTm = true;
+    if (this.tm.every(x => x.done)) { this.sync(); this.justDone = true; }
+  }
+  confirm(i, slots, palBtn = 0) {
+    const c = this.c[i]; let entry = slots[c.row * this.S.cols + c.col]; if (!entry) return;
+    if (entry.random) { const r = this.getRoster(); if (!r.length) return; entry = r[Math.floor(Math.random() * r.length)]; }
+    const used = [...this.c[0].picks, ...this.c[1].picks].filter(x => x.entry === entry).map(x => x.pal).pop();
+    const pal = pickPal(entry.ch, palBtn, used === undefined ? -1 : used);
+    c.picks.push({ entry, pal, col: c.col, row: c.row }); c.pick = entry; c.pal = c.picks[0].pal; this.snd(this.S.p[i].doneSnd);
+    if (c.picks.length < this.team[i].n) { c.pick = null; return; }
+    c.done = true; c.pick = c.picks[c.picks.length - 1].entry;
+    if (i === 0) this.justDone = true;
+    if (this.c[0].done && this.c[1].done) this.afterPicks();
+  }
+  // both characters chosen: stage select if any stages are loaded (Ikemen start.f_stageMenu), else straight to the fight
+  afterPicks() {
+    const st = this.getStages ? this.getStages() : [];
+    if (st.length) { const R = this.S.stage.randomselect; this.sync(); this.stg = { no: R === 0 ? 1 : 0, done: false, t: 0 }; } else this.finish = 28;
+  }
+  // 0 = random, 1..n = loaded stages (randomselect 0 disables random, 2 puts it at the end: we keep it first)
+  tickStage() {
+    const S = this.S.stage, list = this.getStages(), g = this.stg, n = list.length;
+    const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
+    g.t++;
+    if (g.done || this.fadeDir > 0) return;
+    const lo = S.randomselect === 0 ? 1 : 0, step = d => { g.no += d; if (g.no < lo) g.no = n; if (g.no > n) g.no = lo; this.snd(S.moveSnd); };
+    if (e & 4) step(-1); else if (e & 8) step(1);
+    else if (e & 1) { for (let i = 0; i < 10; i++) step(-1); } else if (e & 2) { for (let i = 0; i < 10; i++) step(1); }
+    else if (e & (BTN & ~15)) this.confirmStage();
+    if (this.esc) { this.esc = false; this.back(); }
+  }
+  stagePress(d) { const S = this.S.stage, n = this.getStages().length, g = this.stg, lo = S.randomselect === 0 ? 1 : 0; g.no += d; if (g.no < lo) g.no = n; if (g.no > n) g.no = lo; this.snd(S.moveSnd); }
+  confirmStage() {
+    const g = this.stg, list = this.getStages(); if (g.done) return;
+    g.done = true; g.pickNo = g.no === 0 ? 1 + Math.floor(Math.random() * list.length) : g.no; this.stageEntry = list[g.pickNo - 1];
+    this.snd(this.S.stage.doneSnd); this.finish = 28;
+  }
+  // Ikemen f_cellMovement: step up to rows/cols cells, wrapping if enabled, stopping on the first allowed cell
+  cell(c, dir, i) {
+    const S = this.S, slots = this.slots(), ox = c.col, oy = c.row;
+    const ok = (col, row) => (slots[row * S.cols + col] || S.moveEmpty);
+    if (dir === 'U' || dir === 'D') {
+      const d = dir === 'U' ? -1 : 1;
+      for (let k = 0; k < S.rows; k++) { c.row += d; if (c.row < 0) c.row = S.wrap ? S.rows - 1 : oy; if (c.row >= S.rows) c.row = S.wrap ? 0 : oy; if (ok(c.col, c.row)) break; }
+    } else {
+      const d = dir === 'L' ? -1 : 1;
+      for (let k = 0; k < S.cols; k++) { c.col += d; if (c.col < 0) c.col = S.wrap ? S.cols - 1 : ox; if (c.col >= S.cols) c.col = S.wrap ? 0 : ox; if (ok(c.col, c.row)) break; }
+    }
+    if (c.col !== ox || c.row !== oy) this.snd(S.p[i].moveSnd);
+  }
+  // pointer: coordinates already in motif space
+  tap(x, y) {
+    if (!this.active || this.fadeDir > 0) return;
+    if (this.state === 'versus' || this.state === 'victory') { this.tapSkip = true; return; }
+    if (this.state === 'options') { this.opt.tap(x, y); return; }
+    if (this.state === 'title') {
+      const mn = this.menu;
+      for (let i = 0; i < this.items.length; i++) {
+        const ty = mn.pos[1] + i * mn.spacing[1], bx = mn.box;
+        if (Math.abs(x - mn.pos[0]) <= (bx[2] || 150) && y >= ty + (bx[1] || -18) && y <= ty + (bx[3] || 3)) { if (this.sel === i) this.pick(i); else { this.sel = i; this.snd(mn.move); } return; }
+      }
+      return;
+    }
+    if (this.tm && !this.tm.every(x => x.done)) { this.tapTeam(x, y); return; }
+    if (this.stg) { const g = this.stg; if (g.done) return; if (x < this.m.W / 3) this.stagePress(-1); else if (x > this.m.W * 2 / 3) this.stagePress(1); else this.confirmStage(); return; }
+    const S = this.S, slots = this.slots();
+    for (let r = 0; r < S.rows; r++) for (let q = 0; q < S.cols; q++) {
+      const [cx, cy] = this.cellXY(q, r);
+      if (x >= cx && x < cx + S.size[0] && y >= cy && y < cy + S.size[1]) {
+        const i = this.c[0].done ? 1 : 0; if (this.c[i].done) return;
+        const c = this.c[i];
+        if (c.col === q && c.row === r) this.confirm(i, slots); else { c.col = q; c.row = r; this.snd(S.p[i].moveSnd); }
+      }
+    }
+  }
+
+  // ---- drawing
+  draw(ctx, w, h) {
+    const m = this.m; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.scale(w / m.W, h / m.H); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    const clr = this.state === 'title' ? m.titleClear : this.state === 'versus' ? m.versusClear : this.state === 'victory' ? m.victoryClear : m.selectClear; ctx.fillStyle = `rgb(${clr[0] | 0},${clr[1] | 0},${clr[2] | 0})`; ctx.fillRect(0, 0, m.W, m.H);
+    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else this.drawSelect(ctx);
+    if (this.fade > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(1, this.fade)})`; ctx.fillRect(0, 0, m.W, m.H); }
+    ctx.restore();
+  }
+  drawTitle(ctx) {
+    const m = this.m, mn = this.menu;
+    m.drawBG(ctx, m.titleBG, 0);
+    for (let i = 0; i < this.items.length; i++) {
+      const y = mn.pos[1] + i * mn.spacing[1], act = i === this.sel;
+      if (act && mn.boxOn && mn.box.length >= 4) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.12 + 0.1 * Math.sin(this.t / 6);
+        ctx.fillStyle = '#fff'; ctx.fillRect(mn.pos[0] + mn.box[0], y + mn.box[1], mn.box[2] - mn.box[0], mn.box[3] - mn.box[1]); ctx.restore();
+      }
+      m.font(ctx, act ? mn.act : mn.font, this.items[i].label, mn.pos[0], y);
+    }
+    m.drawBG(ctx, m.titleBG, 1);
+  }
+  drawTeamMenu(ctx) {
+    const m = this.m, S = this.S, solo1 = !this.mode.both;
+    for (let i = 0; i < 2; i++) {
+      const P = S.tm[i], t = this.tm[i]; if (solo1 && i === 1 && !this.tm[0].done) continue;
+      if (P.bg >= 0) m.anim(ctx, 'tmbg' + i, P.bg, P.pos[0], P.pos[1]);
+      const T = solo1 && i === 1 ? P.enemyT : P.selfT; m.font(ctx, T.font, T.text, P.pos[0], P.pos[1]);
+      this.TM_ITEMS.forEach((it, k) => {
+        const x = P.pos[0] + P.off[0] + k * P.sp[0], y = P.pos[1] + P.off[1] + k * P.sp[1], act = k === t.item && !t.done;
+        m.font(ctx, act ? (Math.floor(this.t / 4) % 2 ? P.act2 : P.act) : P.font, it.label, x, y);
+        if (act && P.cur.anim >= 0) m.anim(ctx, 'tmcur' + i, P.cur.anim, x + P.cur.off[0], y + P.cur.off[1], { sx: P.cur.sc[0], sy: P.cur.sc[1] });
+        if (k > 0) for (let v = 0; v < this.TM_MAX; v++) {
+          const on = v < t.val[k], spr = on ? P.ic.spr : P.ic.espr, off = on ? P.ic.off : P.ic.eoff, sc = on ? P.ic.sc : P.ic.esc;
+          if (spr) m.sprite(ctx, spr[0], spr[1], x + off[0] + v * P.ic.spacing[0], y + off[1] + v * P.ic.spacing[1], { sx: sc[0], sy: sc[1] });
+        }
+      });
+    }
+  }
+  // tap on the team menu: row = pick it (tap again to confirm); an icon = set that team size
+  tapTeam(x, y) {
+    const S = this.S, solo1 = !this.mode.both;
+    const order = solo1 ? [this.tm[0].done ? 1 : 0] : [x < this.m.W / 2 ? 0 : 1];
+    for (const i of order) {
+      const P = S.tm[i], t = this.tm[i]; if (t.done) continue;
+      for (let k = 0; k < this.TM_ITEMS.length; k++) {
+        const ix = P.pos[0] + P.off[0] + k * P.sp[0], iy = P.pos[1] + P.off[1] + k * P.sp[1];
+        if (Math.abs(y - iy) > Math.max(12, P.sp[1] / 2 + 1)) continue;
+        if (k > 0) for (let v = 0; v < this.TM_MAX; v++) {
+          const cx = ix + P.ic.off[0] + v * P.ic.spacing[0];
+          if (Math.abs(x - cx) <= Math.max(8, Math.abs(P.ic.spacing[0]) / 2) && v >= 1) { t.item = k; t.val[k] = v + 1; this.snd(P.vsnd); return; }
+        }
+        if (t.item === k) this.tmDone(i); else { t.item = k; this.snd(P.mv); }
+        return;
+      }
+    }
+  }
+  drawVersus(ctx) {
+    const m = this.m, V = this.V;
+    m.drawBG(ctx, m.versusBG, 0);
+    for (let i = 0; i < 2; i++) {
+      const c = this.c[i], e = c.pick, P = V.p[i]; if (!e) continue;
+      // a team shows every member: the leader in front, the others fanned out behind him (p1.spacing, else 40 px toward the middle)
+      const list = c.picks && c.picks.length > 1 ? c.picks.map(pk => ({ e: pk.entry, pal: pk.pal })) : [{ e, pal: c.pal }];
+      for (let k = list.length - 1; k >= 0; k--) {
+        const im = this.portrait(list[k].e, P.spr[1], list[k].pal); if (!im) continue;
+        const kk = this.resFix(list[k].e), sp = P.spacing || [i === 0 ? 40 : -40, 0];
+        ctx.save();
+        if (P.win) { ctx.beginPath(); ctx.rect(P.win[0], P.win[1], P.win[2] - P.win[0] + 1, P.win[3] - P.win[1] + 1); ctx.clip(); }
+        ctx.translate(P.off[0] + sp[0] * k, P.off[1] + sp[1] * k); ctx.scale(P.facing * P.scale[0] * kk, P.scale[1] * kk);
+        if (k > 0) ctx.globalAlpha = 0.85;
+        ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore();
+      }
+      c.picks.forEach((pk, k) => m.font(ctx, P.nameFont, pk.entry.name, P.nameOff[0] + P.nameSp[0] * k, P.nameOff[1] + P.nameSp[1] * k));
+    }
+    m.font(ctx, V.match.font, V.match.text.replace('%i', this.matchNo), V.match.off[0], V.match.off[1]);
+    m.drawBG(ctx, m.versusBG, 1);
+  }
+  drawStage(ctx) {
+    const S = this.S.stage, g = this.stg, list = this.getStages(), m = this.m;
+    const nm = g.done ? list[g.pickNo - 1].name : g.no === 0 ? null : list[g.no - 1].name;
+    const txt = nm === null ? S.random : S.text.replace('%i', g.no).replace('%s', nm);
+    const font = g.done ? S.done : Math.floor(g.t / Math.max(1, S.switchtime)) % 2 ? S.active2 : S.active;
+    m.font(ctx, font, txt, S.pos[0], S.pos[1]);
+    if (!g.done) m.font(ctx, [2, 0, 0], (document.body.classList.contains('touch') ? 'TAP LEFT / RIGHT = STAGE   TAP CENTRE = OK' : 'LEFT / RIGHT = STAGE   BUTTON = OK   ESC = BACK'), m.W / 2, S.pos[1] - 24);
+  }
+  drawSelect(ctx) {
+    const m = this.m, S = this.S, slots = this.slots();
+    m.drawBG(ctx, m.selectBG, 0);
+    m.font(ctx, S.title.font, this.mode.title, S.title.off[0], S.title.off[1]);
+    // big faces (hovered character until confirmed)
+    for (let i = 0; i < 2; i++) {
+      const c = this.c[i], P = S.p[i], hov = slots[c.row * S.cols + c.col], e = this.shown(c.pick || hov); if (!e) continue;
+      if (this.tm && !this.tm.every(x => x.done)) continue;
+      const im = this.portrait(e, P.face[1], c.pick ? c.pal : 1);
+      if (im) {
+        const k = this.resFix(e);
+        ctx.save();
+        if (P.faceWin) { ctx.beginPath(); ctx.rect(P.faceWin[0], P.faceWin[1], P.faceWin[2] - P.faceWin[0] + 1, P.faceWin[3] - P.faceWin[1] + 1); ctx.clip(); }
+        ctx.translate(P.faceOff[0], P.faceOff[1]); ctx.scale(P.faceFacing * P.faceScale[0] * k, P.faceScale[1] * k);
+        ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore();
+      }
+      // names of the members chosen so far, then the one under the cursor (stacked by name.spacing)
+      const names = c.picks.map(x => x.entry.name); if (!c.done) names.push(hov && hov.random ? 'Random' : e.name);
+      names.forEach((nm, k) => m.font(ctx, P.nameFont, nm, P.nameOff[0] + P.nameSp[0] * k, P.nameOff[1] + P.nameSp[1] * k));
+      if (c.pick) m.font(ctx, [2, 0, P.nameFont[2]], 'COLOR ' + c.pal, P.nameOff[0], P.nameOff[1] + 26);
+    }
+    // cells
+    for (let r = 0; r < S.rows; r++) for (let q = 0; q < S.cols; q++) {
+      const e = slots[r * S.cols + q], [x, y] = this.cellXY(q, r);
+      if (e || S.empty) m.sprite(ctx, S.bg[0], S.bg[1], x, y, { sx: S.bgScale[0], sy: S.bgScale[1] });
+      if (e && e.random) {
+        const R = S.random, se = this.shown(e);
+        if (R.spr) m.sprite(ctx, R.spr[0], R.spr[1], x, y, { sx: R.sc[0], sy: R.sc[1] });
+        else if (se) { const im = this.portrait(se, S.portrait[1]), k = this.resFix(se); if (im) { ctx.save(); ctx.translate(x + S.pOff[0], y + S.pOff[1]); ctx.scale(S.pScale[0] * k, S.pScale[1] * k); ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore(); } }
+        if (!R.spr) { ctx.fillStyle = '#fff'; ctx.font = 'bold 18px sans-serif'; ctx.fillText('?', x + S.size[0] / 2 - 5, y + S.size[1] / 2 + 6); }
+      } else if (e) {
+        const im = this.portrait(e, S.portrait[1]), k = this.resFix(e);
+        if (im) { ctx.save(); ctx.translate(x + S.pOff[0], y + S.pOff[1]); ctx.scale(S.pScale[0] * k, S.pScale[1] * k); ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore(); }
+        else { ctx.fillStyle = '#fff'; ctx.font = '10px sans-serif'; ctx.fillText(e.name.slice(0, 8), x + 3, y + S.size[1] / 2); }
+      }
+    }
+    // cursors: a done marker on every chosen cell, the animated cursor while still choosing
+    const teamPhase = this.tm && !this.tm.every(x => x.done);
+    for (let i = 0; i < 2 && !teamPhase; i++) {
+      const c = this.c[i], P = S.p[i], [x, y] = this.cellXY(c.col, c.row);
+      if (solo(this, i)) continue;
+      if (P.done[0] >= 0) for (const pk of c.picks) { const [px, py] = this.cellXY(pk.col, pk.row); m.sprite(ctx, P.done[0], P.done[1], px + P.doneOff[0], py + P.doneOff[1], { sx: P.doneScale[0], sy: P.doneScale[1] }); }
+      if (!c.done && P.act >= 0) m.anim(ctx, 'cur' + i, P.act, x, y, { sx: P.actScale[0], sy: P.actScale[1] });
+    }
+    if (teamPhase) this.drawTeamMenu(ctx);
+    m.drawBG(ctx, m.selectBG, 1);
+    if (this.stg) this.drawStage(ctx);
+    if (!this.stg && !teamPhase) m.font(ctx, [2, 0, 0], (document.body.classList.contains('touch') ? 'TAP TWICE = PICK   A B C X Y Z = COLOR   BACK = BACK' : 'A B C X Y Z = COLOR 1-6   (HOLD START: 7-12)   ESC = BACK'), m.W / 2, m.H - 20);
+    if (this.mode && !this.mode.both) { const msg = this.c[0].done ? (this.mode.watch ? 'PLAYER 2 (CPU)' : 'PLAYER 2 (DUMMY)') : this.mode.watch ? 'PLAYER 1 (CPU)' : 'PLAYER 1'; m.font(ctx, S.title.font, msg, m.W / 2, S.pos[1] - 12); }
+  }
+}
+// in training mode the dummy's cursor stays hidden until player 1 has chosen
+function solo(fe, i) { return !fe.mode.both && i === 1 && !fe.c[0].done; }
