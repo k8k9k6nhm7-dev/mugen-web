@@ -99,6 +99,18 @@ export function applyHit(game, a, d, h, src, proj) {
     d.facing = src.pos[0] >= d.pos[0] ? 1 : -1; d.enterState(ov.stateno, {}); return;
   }
   const guarded = canGuard(d, h);
+  // Corner push (MUGEN *.cornerpush.veloff): a victim trapped against the screen edge cannot slide away, so the attacker is shoved back instead
+  // (default 1.3x the velocity the victim would have got). This is what stops a jab being repeated forever on a cornered opponent.
+  if (!proj && h.cornerPush && !(h.p2stateno >= 0 && !guarded)) {
+    const wall = game.cornerOf(d), dx = a.pos[0] - d.pos[0];
+    if (wall && dx * wall < 0) {
+      const air0 = d.stateType === 'A', cp = h.cornerPush;
+      const kind = guarded ? (air0 ? 'airguard' : 'guard') : air0 ? 'air' : 'ground';
+      const base = guarded ? (air0 ? (h.airguardVel ? Number(h.airguardVel[0]) : h.airVel[0] * 1.5) : (h.guardVel !== null ? h.guardVel : h.groundVel[0])) : air0 ? h.airVel[0] : h.groundVel[0];
+      const off = cp[kind] !== null ? cp[kind] : 1.3 * Math.abs(base);
+      if (off) a.vel[0] += Math.sign(dx) * Math.abs(off) * a.facing;
+    }
+  }
   if (proj) { (a.projEvents ||= new Map()).set(src.id, { type: guarded ? 'guard' : 'hit', tick: game.tickCount }); }
   else { a.moveContact = true; a.moveHit = !guarded; a.moveGuarded = guarded; a.targets = [d]; }
   const am = (a.attackMul || root.attackMul || [1])[0], cd = d.customDefense && (!d.defMulDelay || d.moveType === 'H') ? d.customDefense : 1;   // AttackMulSet / DefenceMulSet

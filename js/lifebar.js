@@ -190,7 +190,12 @@ export class Lifebar {
     });
     const cmb = [0, 0];
     for (const p of g.players) { const q = g.enemyOf(p); if (q && q.comboCount >= 2 && q.lastAttacker && q.lastAttacker.side === p.side) cmb[p.side] = Math.max(cmb[p.side], q.comboCount); }
-    for (const i of [0, 1]) { if (cmb[i]) { this.comboN[i] = cmb[i]; this.comboT[i] = 0; } else if (this.comboN[i]) { if (++this.comboT[i] > this.combo.display) this.comboN[i] = 0; } }
+    this.comboPop = this.comboPop || [0, 0]; this.comboLive = this.comboLive || [false, false];
+    for (const i of [0, 1]) {
+      if (this.comboPop[i] > 0) this.comboPop[i]--;
+      if (cmb[i]) { if (cmb[i] !== this.comboN[i]) this.comboPop[i] = 8; this.comboN[i] = cmb[i]; this.comboT[i] = 0; this.comboLive[i] = true; }
+      else if (this.comboN[i]) { this.comboLive[i] = false; if (++this.comboT[i] > this.combo.display) this.comboN[i] = 0; }
+    }
   }
 
   // ---- drawing helpers
@@ -320,14 +325,23 @@ export class Lifebar {
       for (let k = 0; k < n; k++) { const ty = key[k] || 'n'; const el = wp.icons[ty] || wp.icons.n; if (el) this.drawElem(ctx, el, wp.pos[0] + wp.io[0] * k, wp.pos[1] + wp.io[1] * k); }
       if (w > this.wi.upto && wp.font) this.text(ctx, wp.font, String(w), wp.pos[0] + wp.foff[0], wp.pos[1] + wp.foff[1], fs);
     });
-    // combo counter
-    const cb = this.combo;
-    g.players.forEach((p, i) => {
-      if (!this.comboN[i] || !cb.font) return;
-      const slide = Math.min(1, this.comboT[i] < 6 ? (this.comboT[i] + 1) / 6 : 1);
-      const x = i === 0 ? cb.pos[0] + cb.startx * (1 - slide) : W - cb.pos[0] - cb.startx * (1 - slide);
-      this.text(ctx, { ...cb.font, align: i === 0 ? 1 : -1 }, cb.text.replace('%i', this.comboN[i]), x + cb.off[0], cb.pos[1] + cb.off[1], fs);
-    });
+    // combo counter: plain canvas text, so it stays legible with any screenpack and is clamped inside the screen (the pack's own position and font are only a hint)
+    {
+      const Wd = g.screenW || 320, y0 = Math.max(70, Math.min(150, this.combo.pos[1] || 86));
+      for (const i of [0, 1]) {
+        const n = this.comboN[i]; if (!n) continue;
+        const t = this.comboT[i], pop = (this.comboPop && this.comboPop[i]) || 0, left = i === 0;
+        const fade = this.comboLive && this.comboLive[i] ? 1 : Math.max(0, Math.min(1, (this.combo.display - t) / 20));
+        if (fade <= 0) continue;
+        const k = 1 + pop * 0.05, x = left ? 8 : Wd - 8;
+        ctx.save(); ctx.globalAlpha = fade; ctx.textAlign = left ? 'left' : 'right'; ctx.lineJoin = 'round'; ctx.miterLimit = 2;
+        ctx.font = 'bold ' + Math.round(30 * k) + 'px sans-serif'; ctx.lineWidth = 5; ctx.strokeStyle = '#000'; ctx.fillStyle = n >= 10 ? '#ff7a3a' : '#ffe14a';
+        ctx.strokeText(String(n), x, y0 + 26); ctx.fillText(String(n), x, y0 + 26);
+        ctx.font = 'bold 13px sans-serif'; ctx.lineWidth = 3.5; ctx.fillStyle = '#fff';
+        ctx.strokeText(n === 1 ? 'HIT' : 'HITS', x, y0 + 40); ctx.fillText(n === 1 ? 'HIT' : 'HITS', x, y0 + 40);
+        ctx.restore();
+      }
+    }
     // round / fight / KO announcements
     const rt = this.roundT, rd = this.round, c = this.cfg;
     if (rt >= c.roundTime && rt >= 0 && !R.finish && R.intro > 0) {

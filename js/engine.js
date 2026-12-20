@@ -597,6 +597,7 @@ export function parseHitDef(p, c) {
   h.hitSound = parseSndRef(c.params.hitsound); h.guardSound = parseSndRef(c.params.guardsound); h.hitSndCh = nn('hitsound.channel', p.consts('data.hitsound.channel')[0]); h.guardSndCh = nn('guardsound.channel', p.consts('data.guardsound.channel')[0]);
   h.airJuggle = nn('air.juggle', 0); h.snap = v('snap'); h.kill = nn('kill', 1); h.guardKill = nn('guard.kill', 1); h.fallYvel = nn('fall.yvelocity', -4.5); h.fallXvel = c.params['fall.xvelocity'] !== undefined ? nn('fall.xvelocity', 0) : null; h.fallRecover = nn('fall.recover', 1); h.fallRecoverTime = nn('fall.recovertime', 4); h.fallDamage = nn('fall.damage', 0); h.fallKill = nn('fall.kill', 1);
   h.guardVel = c.params['guard.velocity'] !== undefined ? nn('guard.velocity', 0) : null; h.slideTime = nn('ground.slidetime', 0); h.guardSlideTime = nn('guard.slidetime', h.guardHitTime); h.airguardVel = v('airguard.velocity'); h.fallCurve = 0;
+  h.cornerPush = {}; for (const k of ['ground', 'air', 'down', 'guard', 'airguard']) h.cornerPush[k] = c.params[k + '.cornerpush.veloff'] !== undefined ? nn(k + '.cornerpush.veloff', 0) : null;   // null = the 1.3x default
   h.fallShake = { time: nn('fall.envshake.time', 0), freq: nn('fall.envshake.freq', 60), ampl: nn('fall.envshake.ampl', -4) };
   h.givepower = [nn('getpower', -1)]; h.p1facing = nn('p1facing', 0); h.p2facing = nn('p2facing', 0);
   return h;

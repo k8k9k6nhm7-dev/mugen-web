@@ -234,6 +234,15 @@ export class Game {
     sc.update(this.players.some(p => p.moveCam !== false) ? this.players.filter(p => p.moveCam !== false) : this.players, false);
     this.camera.x = sc.x; this.camera.y = sc.y; this.camera.scale = sc.scale;
   }
+  // -1 / +1 when p stands against the left / right limit of the screen or stage (a cornered target can't be pushed back), else 0
+  cornerOf(p) {
+    let lo = -this.stageHalf, hi = this.stageHalf;
+    if (this.stage && this.scam) {
+      const [l, h] = this.scam.limits(), front = (p.consts('size.screen.front') || [])[0] ?? p.widthFront(), back = (p.consts('size.screen.back') || [])[0] ?? p.widthBack();
+      lo = Math.max(l + (p.facing > 0 ? back : front), this.stage.leftbound); hi = Math.min(h - (p.facing > 0 ? front : back), this.stage.rightbound);
+    }
+    return p.pos[0] <= lo + 0.5 ? -1 : p.pos[0] >= hi - 0.5 ? 1 : 0;
+  }
   async setStage(files, defKey) {
     const st = await Stage.load(files, defKey);
     this.clearStage(); this.stage = st; this.scam = new StageCamera(st);
@@ -264,6 +273,14 @@ export class Game {
     if (layer === 0) { const a = s.add.map(v => Math.max(0, Math.min(255, v))); if (a.some(v => v > 0)) { ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgb(${a[0] | 0},${a[1] | 0},${a[2] | 0})`; ctx.fillRect(0, 0, this.screenW, this.screenH); } }
     ctx.restore();
   }
+  // ChangeAnim2 (throw victims): the animation data is the state owner's, but its sprite numbers (usually the standard get-hit groups 5000+)
+  // resolve in the victim's own sprite file, so a thrown Goku stays Goku. Only when the victim lacks that sprite do we fall back to the owner's.
+  sprOwner(p) {
+    const a = p.animOwner; if (!a) return p;
+    const f = p.curFrame(); if (!f) return p;
+    const sp = p.c.sff.sprites.get(f.group + ',' + f.number);
+    return sp && sp.w ? p : a;
+  }
   // AfterImage: remember the character's drawn frame every timegap ticks; once its time runs out the images drain away
   recAfterImage(p) {
     const a = p.aimg;
@@ -271,7 +288,7 @@ export class Game {
       if (a.time > 0) a.time--;
       if (a.count-- <= 0) {
         a.count = a.timegap - 1;
-        const f = p.curFrame(); if (f) a.hist.push({ f, pos: [p.pos[0], p.pos[1]], facing: p.facing, ao: p.animOwner || p });
+        const f = p.curFrame(); if (f) a.hist.push({ f, pos: [p.pos[0], p.pos[1]], facing: p.facing, ao: this.sprOwner(p) });
         const max = a.length * a.timegap + 1; while (a.hist.length > max) a.hist.shift();
       }
     } else if (a.hist.length) a.hist.shift(); else p.aimg = null;
@@ -377,7 +394,7 @@ export class Game {
     };
     // stage shadow: the sprite flattened and mirrored on the ground, tinted with the stage's shadow colour
     const stageShadow = (p) => {
-      const f = p.curFrame(); if (!f) return; const ao = p.animOwner || p;
+      const f = p.curFrame(); if (!f) return; const ao = this.sprOwner(p);
       const sp = ao.c.sff.sprites.get(f.group + ',' + f.number); if (!sp || !sp.w) return;
       const sh = st.shadow, k = 'sh:' + ao.id + ':' + f.group + ',' + f.number + ':' + p.palSel + ':' + sh.color.join(',');
       let im = this.imgCache.get(k);
@@ -393,14 +410,14 @@ export class Game {
     for (const e of this.explods) if (!e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.ownpal ? e.owner : { ...e.owner, palSel: 0, id: e.owner.id, c: e.owner.c }, 0, allFx);
     const chars = this.chars().slice().sort((x, y) => (x.sprPriority || 0) - (y.sprPriority || 0));
     for (const gh of this.ghosts) {      // a member who just tagged out (or was knocked out) slides away and fades
-      const p = gh.p, ao = p.animOwner || p, k = gh.t / (gh.dead ? 50 : 20), al = Math.max(1, Math.round(256 * (1 - k)));
+      const p = gh.p, ao = this.sprOwner(p), k = gh.t / (gh.dead ? 50 : 20), al = Math.max(1, Math.round(256 * (1 - k)));
       drawFrame(ao, { frame: () => p.curFrame() }, p.pos, p.facing, [ao.consts('size.xscale')[0], ao.consts('size.yscale')[0]], ao, 0, { tr: blendOf('add', al, 256 - al), pfx: [] });
     }
     for (const p of chars) { if (!p.isHelper) shadow(p.pos, p); }
     for (const p of chars) {
       if (p.assert && p.assert.has('invisible')) continue;
       const jit = p.hitPauseTime > 0 && p.moveType === 'H' ? (this.tickCount % 2 ? 1 : -1) : 0;
-      const ao = p.animOwner || p;   // ChangeAnim2: sprites come from the state owner's files
+      const ao = this.sprOwner(p);   // ChangeAnim2: the thrower's animation, drawn with the victim's own sprites
       const pfx = this.fxList(p);
       const a = p.aimg;
       if (a && a.hist.length) {   // oldest first so nearer images paint over farther ones
