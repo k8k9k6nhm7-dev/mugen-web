@@ -23,7 +23,10 @@ export async function loadCharacter(files, defKey, commonText) {
   const ch = { name: iniGet(ini, 'Info', 'displayname') || iniGet(ini, 'Info', 'name') || defKey, warnings: [] };
   // [Quotes] victoryN = "text" (N 0..99), picked by the VictoryQuote controller
   ch.quotes = new Map();
-  for (const s of ini) if (s.name.toLowerCase() === 'quotes') for (const l of s.lines) { const m = /^victory(\d+)$/i.exec(l.key || ''); const t = m && String(l.value).trim().replace(/^"|"$/g, '').replace(/\\n/g, '\n'); if (t) ch.quotes.set(+m[1], t); }
+  // MUGEN characters usually keep [Quotes] in one of their CNS files rather than in the .def, so both are read
+  const addQuotes = sections => { for (const s of sections) if (s.name.toLowerCase() === 'quotes') for (const l of s.lines) { const m = /^victory(\d+)$/i.exec(l.key || ''); const t = m && String(l.value).trim().replace(/^"|"$/g, '').replace(/\\n/g, '\n'); if (t && !ch.quotes.has(+m[1])) ch.quotes.set(+m[1], t); } };
+  addQuotes(ini);
+  for (const k of ['cns', 'st', 'st0', 'st1', 'st2', 'st3', 'st4', 'st5', 'st6', 'st7', 'st8', 'st9']) { const f = await find(get(k)); if (f && /\[\s*quotes\s*\]/i.test(dec(f))) addQuotes(parseIni(dec(f))); }
   const sb = await find(get('sprite'));
   if (!sb) throw new Error('Missing sprite file: ' + get('sprite'));
   ch.sff = await parseSff(sb);

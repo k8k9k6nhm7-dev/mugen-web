@@ -82,6 +82,8 @@ export function spawnHelper(p, c) {
   const [x, y] = basePos(g, p, postype, [pos[0] || 0, pos[1] || 0]);
   h.pos = [x, y]; const fac = p.n(c, 'facing', 1); const ref = postype === 'p2' && g.enemyOf(p) ? g.enemyOf(p) : p;
   h.facing = ref.facing * (fac < 0 ? -1 : 1);
+  const mt = k => { const v = p.has(c, k) ? p.n(c, k) : 0; return v < 0 ? Infinity : v; };
+  h.superMoveTime = mt('supermovetime'); h.pauseMoveTime = mt('pausemovetime');
   h.life = 1000; h.ownpal = p.n(c, 'ownpal', 0) !== 0; h.palSel = h.ownpal ? p.palSel : 0;
   h.stateOwner = null; h.enterState(p.n(c, 'stateno', 0), { ctrl: true });
   g.helpers.push(h); return h;
@@ -140,7 +142,7 @@ function endProj(pr, anim) {
 export function startPause(p, c, isSuper) {
   const g = p.g, time = Math.max(0, p.n(c, 'time', 30)), move = Math.max(0, p.n(c, 'movetime', 0));
   if (time <= 0) return;
-  g.pause = { t: time, total: time, move, owner: p, dark: isSuper && p.n(c, 'darken', 1) !== 0 };
+  g.pause = { t: time, total: time, move, owner: p, sup: isSuper, dark: isSuper && p.n(c, 'darken', 1) !== 0 };
   if (isSuper) { const pa = p.n(c, 'poweradd', 0); p.power = Math.max(0, Math.min(p.consts('data.power')[0], p.power + pa)); }
 }
 export function startShake(p, c) {

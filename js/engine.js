@@ -39,7 +39,7 @@ function inGuardDist(p) {
 export const T = {
   time: p => p.time, statetime: p => p.time, stateno: p => p.stateNo, prevstateno: p => p.prevStateNo,
   anim: p => p.anim.no, animtime: p => p.animTime(), animexist: (p, n) => (p.c.anims.has(n) ? 1 : 0),
-  animelemno: (p, n) => p.animElemNo(n), animelemtime: (p, n) => { const t = p.animElemTime(n); return t === null ? 0 : t; },
+  animelemno: (p, n) => p.animElemNo(n), animelemtime: (p, n) => p.animElemTime(n) ?? NaN,   // NaN: the animation has no such element, so every comparison is false
   ctrl: p => (p.ctrl ? 1 : 0), alive: p => (p.life > 0 ? 1 : 0), life: p => p.life, lifemax: p => p.consts('data.life')[0], power: p => p.power, powermax: p => p.consts('data.power')[0],
   statetype: p => p.stateType, movetype: p => p.moveType, physics: p => p.physics, facing: p => p.facing,
   random: p => p.g.rand(1000), 'pos x': p => p.pos[0], 'pos y': p => p.pos[1], 'vel x': p => p.vel[0], 'vel y': p => p.vel[1],
@@ -50,7 +50,7 @@ export const T = {
   animelem: p => p.animElemNo(0),   // only reached by "AnimElem >= n" and the like; = and != are compiled separately
   stagevar: (p, name) => { const i = (p.g.stage && p.g.stage.info) || {}; return i[String(name).toLowerCase()] ?? ''; },
   gametime: p => p.g.tickCount, roundstate: p => (p.g.round ? p.g.round.roundState() : 2), roundno: p => (p.g.round ? p.g.round.roundNo : 1), matchno: p => (p.g.round ? p.g.round.matchNo : 1), palno: p => (p.root || p).palSel || 1, ailevel: p => (p.root || p).aiLvl(), id: p => p.id, teamside: p => p.side + 1,
-  movecontact: p => (p.moveContact ? 1 : 0), movehit: p => (p.moveHit ? 1 : 0), moveguarded: p => (p.moveGuarded ? 1 : 0), movereversed: () => 0,
+  movecontact: p => +p.moveContact || 0, movehit: p => +p.moveHit || 0, moveguarded: p => +p.moveGuarded || 0, movereversed: () => 0,
   hitfall: p => (p.gh.fall ? 1 : 0), fall: p => (p.gh.fall ? 1 : 0), hitover: p => (p.time >= (p.gh.hittime || 0) ? 1 : 0), hitshakeover: p => (p.hitPauseTime > 0 ? 0 : 1), hitpausetime: p => p.hitPauseTime || 0, numtarget: (p, id) => (id === undefined || id < 0 ? p.targets.length : p.targets.filter(t => t.gh && t.gh.id === id).length), numenemy: () => 1,
   numpartner: p => { const r = p.root || p; return p.g.players.filter(q => q !== r && q.side === r.side && q.life > 0).length; }, canrecover: p => (canRecover(p) ? 1 : 0), inguarddist: p => (inGuardDist(p) ? 1 : 0), win: p => (p.g.round && p.g.round.finish && p.g.round.win(p) ? 1 : 0), lose: p => (p.g.round && p.g.round.finish && p.g.round.lose(p) ? 1 : 0), hitcount: p => p.hitCount || 0, uniqhitcount: p => p.uniqHitCount || 0, map: (p, k) => { const v = p.maps && p.maps.get(String(k).toLowerCase()); return v === undefined ? 0 : v; }, gethitvar: (p, k) => { const v = p.gh[String(k).toLowerCase()]; return v === undefined ? 0 : (v === true ? 1 : v === false ? 0 : v); },
   name: p => p.c.name, displayname: p => p.c.name, authorname: () => '', p2name: p => (p2of(p) ? p2of(p).c.name : ''), tickspersecond: () => 60, p3name: () => '', p4name: () => '',
@@ -117,7 +117,6 @@ T.hitdefattr = (p, flags, attrs) => {
   return attrs.some(a => h.attr.types.includes(a)) ? 1 : 0;
 };
 // animelem helper used by the compiler's special form: returns time since element n began, or null if never reached
-T.animelemtime = (p, n) => { const t = p.animElemTime(n); return t === null ? 0 : t; };
 
 // ------------------------------------------------------------ player
 let nextId = 1000;
@@ -359,7 +358,11 @@ export class Player {
       this.changeState(this.stateType === 'C' ? 11 : this.stateType === 'A' ? 51 : 0);
     }
     if (this.hitPauseTime <= 0) { this.physicsStep(); this.tickAnim(); }
-    if (this.hitPauseTime <= 0) this.time++;
+    if (this.hitPauseTime <= 0) {
+      this.time++;
+      // MoveContact / MoveHit / MoveGuarded count the ticks since contact (1 on the first one), not counting hit pause
+      if (this.moveContact) this.moveContact++; if (this.moveHit) this.moveHit++; if (this.moveGuarded) this.moveGuarded++;
+    }
   }
   physicsStep() {
     const y = this.consts('movement.yaccel')[0];
@@ -599,6 +602,14 @@ function setVars(p, c, add, tgt = p) {
   if (c.params.fv !== undefined) { const i = p.n(c, 'fv'); const val = p.n(c, 'value'); p.fvars[i] = add ? p.fvars[i] + val : val; }
 }
 
+// sparkno is an expression like any other, and some characters use it to set a variable their own spark helper reads
+// (Dr. Doom: "-1 + 0 * (var(33) := 8012)"). The optional F / S prefix is split off first.
+function sparkRef(p, raw, dflt) {
+  const m = /^\s*(?:([FfSs])(?=\s*[-\d(]))?\s*(.*)$/s.exec(raw === undefined || raw === null ? '' : String(raw));
+  if (!m[2].trim() || /^-?\d+\s*$/.test(m[2])) return parseSparkRef(raw, dflt);
+  return { ffx: (m[1] || 'f').toLowerCase(), n: Math.trunc(num(p.ev(m[2])(p))) };
+}
+
 export function parseHitDef(p, c) {
   const str = k => (c.params[k] || '').replace(/\s/g, '');
   const attr = (c.params.attr || '').split(',').map(s => s.trim().toUpperCase());
@@ -617,7 +628,7 @@ export function parseHitDef(p, c) {
   h.animType = str('animtype') || 'Light'; h.priority = parseInt((c.params.priority || '4').split(',')[0], 10) || 4; h.prioType = ((c.params.priority || '').split(',')[1] || 'Hit').trim(); h.fall = nn('fall', 0);
   h.id = nn('id', 0); h.chainid = nn('chainid', -1); h.nochainid = [nn('nochainid', -1)];
   h.p1stateno = nn('p1stateno', -1); h.p2stateno = nn('p2stateno', -1);
-  h.spark = parseSparkRef(c.params.sparkno, p.consts('data.sparkno')[0]); h.guardSpark = parseSparkRef(c.params['guard.sparkno'], p.consts('data.guard.sparkno')[0]); h.sparkxy = v('sparkxy') || [0, 0];
+  h.spark = sparkRef(p, c.params.sparkno, p.consts('data.sparkno')[0]); h.guardSpark = sparkRef(p, c.params['guard.sparkno'], p.consts('data.guard.sparkno')[0]); h.sparkxy = v('sparkxy') || [0, 0];
   h.hitSound = parseSndRef(c.params.hitsound); h.guardSound = parseSndRef(c.params.guardsound); h.hitSndCh = nn('hitsound.channel', p.consts('data.hitsound.channel')[0]); h.guardSndCh = nn('guardsound.channel', p.consts('data.guardsound.channel')[0]);
   h.airJuggle = nn('air.juggle', 0); h.snap = v('snap'); h.kill = nn('kill', 1); h.guardKill = nn('guard.kill', 1); h.fallYvel = nn('fall.yvelocity', -4.5); h.fallXvel = c.params['fall.xvelocity'] !== undefined ? nn('fall.xvelocity', 0) : null; h.fallRecover = nn('fall.recover', 1); h.fallRecoverTime = nn('fall.recovertime', 4); h.fallDamage = nn('fall.damage', 0); h.fallKill = nn('fall.kill', 1);
   h.guardVel = c.params['guard.velocity'] !== undefined ? nn('guard.velocity', 0) : null; h.slideTime = nn('ground.slidetime', 0); h.guardSlideTime = nn('guard.slidetime', h.guardHitTime); h.airguardVel = v('airguard.velocity'); h.fallCurve = 0;

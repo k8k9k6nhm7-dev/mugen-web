@@ -52,7 +52,7 @@ function resolveReversals(game) {
     for (const o of game.chars()) {
       if (o === r || o === (r.root || r) || (o.root || o).side === (r.root || r).side || !o.hitdef || o.hitdef.used || !attrMatch(o.hitdef.attr, rv.spec)) continue;
       if (!boxesOf(o, 1).some(x => rb.some(y => overlap(x, y)))) continue;
-      o.hitdef.used = true; r.moveContact = r.moveHit = true; r.targets = [o];
+      o.hitdef.used = true; r.moveContact = r.moveHit = 1; r.targets = [o];
       r.hitPauseTime = rv.p1pause; o.hitPauseTime = rv.p2pause;
       if (rv.p1stateno >= 0) r.enterState(rv.p1stateno, { keepTargets: true });
       if (rv.p2stateno >= 0) { o.stateOwner = r; o.enterState(rv.p2stateno, { keepTargets: true }); }
@@ -95,7 +95,7 @@ export function applyHit(game, a, d, h, src, proj) {
   h.used = true;
   const ov = d.hitOverrides.find(o => attrMatch(h.attr, o.spec));
   if (ov) {
-    if (!proj) { a.moveContact = true; a.moveHit = true; a.targets = [d]; a.hitPauseTime = h.pausetime[0]; } d.hitPauseTime = h.pausetime[1];
+    if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = [d]; a.hitPauseTime = h.pausetime[0]; } d.hitPauseTime = h.pausetime[1];
     d.facing = src.pos[0] >= d.pos[0] ? 1 : -1; d.enterState(ov.stateno, {}); return;
   }
   const guarded = canGuard(d, h);
@@ -112,7 +112,7 @@ export function applyHit(game, a, d, h, src, proj) {
     }
   }
   if (proj) { (a.projEvents ||= new Map()).set(src.id, { type: guarded ? 'guard' : 'hit', tick: game.tickCount }); }
-  else { a.moveContact = true; a.moveHit = !guarded; a.moveGuarded = guarded; a.targets = [d]; }
+  else { a.moveContact = 1; a.moveHit = guarded ? 0 : 1; a.moveGuarded = guarded ? 1 : 0; a.targets = [d]; }
   const am = (a.attackMul || root.attackMul || [1])[0], cd = d.customDefense && (!d.defMulDelay || d.moveType === 'H') ? d.customDefense : 1;   // AttackMulSet / DefenceMulSet
   const atkMul = a.consts('data.attack')[0] / 100 * am, defMul = 100 / (Math.max(1, d.consts('data.defence')[0]) * cd);
   const rawDmg = (guarded ? h.damage[1] : h.damage[0]) * atkMul * defMul;

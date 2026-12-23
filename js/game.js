@@ -7,6 +7,7 @@ import { AudioManager } from './snd.js';
 import { spriteToImageData, parseAct } from './sff.js';
 import { Round } from './round.js';
 import { Lifebar } from './lifebar.js';
+import { ComboCounter } from './combo.js';
 import { Stage, StageCamera } from './stage.js';
 import { tickFx, drawFx } from './fx.js';
 
@@ -180,6 +181,7 @@ export class Game {
     if (this.teams && this.round && !this.round.done) this.tagInputs(inputs);
     this.players.forEach((p, i) => p.setInput((inputs[i] || 0) & ~TAGM));
     if (this.ghosts.length) this.tickGhosts();
+    this.tickEnvColor();   // age screen-wide effects before the controllers run, so a "time = 1" effect is still there when drawn
     if (this.opts && this.opts.mode === 'training') this.trainingTick();
     for (const p of this.players) {
       if (p.tagInv > 0) p.tagInv--;
@@ -194,8 +196,10 @@ export class Game {
       const ps = this.pause, el = ps.total - ps.t;
       for (const p of this.players) if (p.hitPauseTime <= 0 || true) { p.updateCommandsOnly(); }
       if (ps.owner && el < ps.move) ps.owner.step();
+      for (const h of this.helpers) if (el < (ps.sup ? h.superMoveTime : h.pauseMoveTime)) h.step();   // Helper supermovetime / pausemovetime
+      this.helpers = this.helpers.filter(h => !h.destroyed);
       if (--ps.t <= 0) this.pause = null;
-      tickFx(this); this.tickEnvColor();
+      tickFx(this);
       this.tickCount++; return;
     }
     const R = this.round;
@@ -213,7 +217,7 @@ export class Game {
       if (b) { if (b.t-- > 0) { p.pos[0] = b.who.pos[0] + b.x * b.who.facing; p.pos[1] = b.who.pos[1] + b.y; if (b.face) p.facing = b.who.facing * b.face; } else p.boundTo = null; }
     }
     this.sparks = this.sparks.filter(s => ++s.t < 10);
-    tickFx(this); this.tickEnvColor();
+    tickFx(this);
     for (const p of this.players) { if (p.ctrl && p.moveType === 'I') p.comboCount = 0; if (p.stateNo === 0) p.juggleUsed = 0; }
     if (R) { if (!R.done && R.over()) R.nextRound(); } else if (this.players.some(p => p.life <= 0 && p.stateNo === 5150)) { if (++this.koTimer > 200) this.reset(); } else this.koTimer = 0;
     if (this.stage) this.stageStep();
@@ -224,6 +228,8 @@ export class Game {
       this.camera.x = Math.max(-this.stageHalf + 160, Math.min(this.stageHalf - 160, this.camera.x));
     }
     if (this.lifebar && R) this.lifebar.tick(this);
+    this.combo ||= new ComboCounter();
+    this.combo.tick(this, this.comboStyle());
     this.tickCount++;
     // diagnostic: report rapid facing flips so they can be traced
     for (const p of this.players) {
@@ -311,6 +317,7 @@ export class Game {
     return { add, mul, color: a.color, hue: a.hue / 512, scroll: a.scroll / 256, inv: a.invertall, sig: 'ai' + add.join() + mul.join() + a.color + a.invertall + a.hue + a.scroll };
   }
   drawEnvColor(ctx, under) { const e = this.envColor; if (!e || !!e.under !== under) return; ctx.save(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = `rgb(${e.r},${e.g},${e.b})`; ctx.fillRect(0, 0, this.screenW, this.screenH); ctx.restore(); }
+  comboStyle() { return this.screenCombo || (this.lifebar && this.lifebar.combo) || null; }
   clearLifebar() { this.lifebar = null; }
   newMatch() { if (this.round) this.round.newMatch(); else this.round = new Round(this); if (this.lifebar) { this.round.applyCfg(this.lifebar.cfg); this.round.start(); } }
   speed() { return (this.round ? this.round.speed() : 1) * (this.opts ? this.opts.speedMul : 1); }
@@ -468,7 +475,9 @@ export class Game {
     const pw = (p, x) => { const mx = p.consts('data.power')[0]; ctx.fillStyle = '#123'; ctx.fillRect(x, 30, 80, 4); ctx.fillStyle = p.power >= 1000 ? '#6df' : '#36a'; ctx.fillRect(x, 30, 80 * Math.min(1, p.power / mx), 4); };
     const LB = this.lifebar && this.round;
     if (LB) { this.lifebar.draw(ctx, this); } else { if (a) pw(a, 10); if (b) pw(b, 230); }
-    if (!LB) for (const p of this.players) { const q = this.enemyOf(p); if (q && q.comboCount >= 2 && q.lastAttacker === p) { ctx.fillStyle = '#fd4'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = p.side === 0 ? 'left' : 'right'; ctx.fillText(q.comboCount + ' HITS', p.side === 0 ? 10 : this.screenW - 10, 60); ctx.textAlign = 'left'; } }
+    const style = this.comboStyle();
+    if (style) this.combo?.draw(ctx, style, this.screenW);
+    else for (const p of this.players) { const q = this.enemyOf(p); if (q && q.comboCount >= 2 && q.lastAttacker === p) { ctx.fillStyle = '#fd4'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = p.side === 0 ? 'left' : 'right'; ctx.fillText(q.comboCount + ' HITS', p.side === 0 ? 10 : this.screenW - 10, 60); ctx.textAlign = 'left'; } }
     if (this.round && !LB) this.round.draw(ctx, this.screenW, this.screenH); else if (LB) {} else if (this.koTimer > 0) { ctx.fillStyle = '#fff'; ctx.font = 'bold 36px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('K.O.', this.screenW / 2, 100); ctx.textAlign = 'left'; }
     if (!LB) { if (a) bar(a, 10, 130, false); if (b) bar(b, 180, 130, true); }
     if (debug && a) { ctx.fillStyle = '#9f9'; ctx.font = '6px monospace'; ctx.fillText(`state ${a.stateNo} anim ${a.anim.no} t ${a.time} ctrl ${+a.ctrl} ${a.stateType}${a.moveType} ${a.physics} pos ${a.pos.map(v => v.toFixed(1))} vel ${a.vel.map(v => v.toFixed(1))}  cmds ${[...a.cmdSet].join(',')} mt ${a.moveType}`, 4, 232); }

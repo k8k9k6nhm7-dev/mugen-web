@@ -188,7 +188,7 @@ function gen(n, T, warn) {
       const nf = gen(n.n, T, warn), vf = n.val ? gen(n.val, T, warn) : null;
       return p => {
         const t = T.animelemtime(p, num(nf(p)));
-        if (t === null) return bool(n.neg);
+        if (Number.isNaN(t)) return bool(n.neg);
         const target = vf ? num(vf(p)) : 0;
         const ops = { '=': t === target, '!=': t !== target, '<': t < target, '>': t > target, '<=': t <= target, '>=': t >= target };
         return bool(ops[n.cmp]);

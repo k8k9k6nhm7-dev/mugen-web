@@ -183,6 +183,7 @@ async function addMotif(files) {
   if (!best) throw new Error('No screenpack (system.def with [Select Info]) found');
   $('log').textContent = 'Loading screenpack...';
   const m = await Motif.load(files, best.k);
+  game.screenCombo = m.combo || null;
   if (fe) fe.close();
   fe = new FrontEnd(m, game.audio, input, () => roster, async (mode, c1, c2, pal1, pal2, stg, sel) => {
     const okey = mode.key === 'versus' ? 'vs' : mode.key; game.opts = settings.matchOpts(okey);
@@ -310,12 +311,15 @@ game.onMatchEnd = R => {
   if (fe) setTimeout(() => {
     if (!R.done || fe.active) return;
     const mode = game.opts && game.opts.mode, t = mw >= 0 && game.teams ? game.teams[mw] : null;
-    const wp = t ? t.members[t.idx] || t.members[0] : game.players.find(q => q.side === mw), pick = mw >= 0 && fe.c[mw] && fe.c[mw].picks[t ? t.idx : 0];
-    if (mw >= 0 && fe.VC.enabled && pick && wp && mode !== 'training' && mode !== 'watch') {
+    const wp = t ? t.members[t.idx] || t.members[0] : game.players.find(q => q.side === mw), chosen = mw >= 0 && fe.c && fe.c[mw] && fe.c[mw].picks[t ? t.idx : 0];   // no fe.c until the select screen has been opened
+    const pick = chosen && wp && chosen.entry.ch === wp.c ? chosen : null;
+    // a match started without the select screen (files loaded straight in) has no pick: show the winner anyway
+    if (mw >= 0 && fe.VC.enabled && wp && mode !== 'training') {
       // VictoryQuote picks a [Quotes] entry; without one (or when it is empty) a random defined quote, else the screenpack's default text
       const Q = (wp.c && wp.c.quotes) || new Map(); let q = wp.winQuote >= 0 ? Q.get(wp.winQuote) || '' : '';
       if (!q && !(wp.winQuote >= 0) && Q.size) q = [...Q.values()][Math.random() * Q.size | 0];
-      fe.openVictory({ entry: pick.entry, pal: pick.pal, name: pick.entry.name, quote: q });
+      const entry = pick ? pick.entry : roster.find(e => e.ch === wp.c) || { name: wp.c.name, ch: wp.c };
+      fe.openVictory({ entry, pal: pick ? pick.pal : wp.palSel || 1, name: entry.name, quote: q });
     } else fe.open();
   }, 3000);
 };

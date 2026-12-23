@@ -4,6 +4,7 @@ import { parseIni, iniGet } from './ini.js';
 import { parseSff, spriteToImageData } from './sff.js';
 import { parseAir } from './air.js';
 import { parseSnd } from './snd.js';
+import { parseCombo } from './combo.js';
 
 const dec = b => new TextDecoder('latin1').decode(b);
 const nums = s => (s === undefined ? [] : String(s).split(',').map(x => parseFloat(x.trim())).map(x => (Number.isNaN(x) ? 0 : x)));
@@ -69,6 +70,21 @@ export class Fnt {
   }
 }
 
+// A head-and-shoulders square cut from the standing sprite, for characters that ship no small portrait
+export function faceShot(sff) {
+  const sp = sff.sprites.get('0,0'); if (!sp || !sp.w) return null;
+  const id = spriteToImageData(sp), W = id.width, H = id.height;
+  let top = -1, sum = 0, n = 0;
+  // the head: the horizontal middle of the opaque pixels in the first rows of the figure
+  for (let y = 0; y < H && (top < 0 || y < top + H * 0.16); y++) for (let x = 0; x < W; x++) if (id.data[(y * W + x) * 4 + 3]) { if (top < 0) top = y; sum += x; n++; }
+  if (!n) return null;
+  const size = Math.max(8, Math.round((H - top) * 0.3)), full = document.createElement('canvas'); full.width = W; full.height = H; full.getContext('2d').putImageData(id, 0, 0);
+  const out = document.createElement('canvas'); out.width = out.height = size;
+  out.getContext('2d').drawImage(full, Math.round(sum / n - size / 2), Math.max(0, top - 1), size, size, 0, 0, size, size);
+  out.fit = true;
+  return out;
+}
+
 // ---- animation runner for lifebar actions
 class Anim {
   constructor(def) { this.def = def; this.reset(); }
@@ -132,7 +148,9 @@ export class Lifebar {
     this.power = [1, 2].map(i => { const p = 'p' + i; return { pos: pos(P, p + '.pos'), bg0: this.elem(P, p + '.bg0'), bg1: this.elem(P, p + '.bg1'), front: this.elem(P, p + '.front'), range: nums(P.get(p + '.range.x')), font: this.font(P, p + '.counter.font'), foff: pos(P, p + '.counter.offset') }; });
     this.face = single.face.slice(0, 2); this.name = single.name.slice(0, 2);
     this.time = { pos: pos(T, 'pos'), font: this.font(T, 'counter.font'), off: pos(T, 'counter.offset'), fpc: parseInt(T.get('framespercount') || '60', 10) };
-    this.combo = { pos: pos(C, 'pos'), startx: parseFloat(C.get('start.x') || '0'), font: this.font(C, 'text.font'), text: (C.get('text.text') || '%iH').replace(/^"|"$/g, ''), off: pos(C, 'text.offset'), display: parseInt(C.get('displaytime') || '90', 10) };
+    // lifebar fonts draw from the glyph top; the combo counter positions text by its baseline
+    const comboFonts = new Map([...this.fonts].map(([n, f]) => [n, { size: f.size, width: (t, sc) => f.width(t, sc), draw: (c, t, x, y, bank, al, sx, sy) => f.draw(c, t, x, y - (f.size[1] - 1) * sy, bank, al, sx, sy) }]));
+    this.combo = parseCombo(C, 320, comboFonts);
     const gi = (k, d) => (R.has(k) ? parseInt(R.get(k), 10) : d);
     this.cfg = {
       matchWins: gi('match.wins', 2), maxDraws: gi('match.maxdrawgames', 1), startWait: gi('start.waittime', 30), ctrlTime: gi('ctrl.time', 30),
@@ -151,7 +169,7 @@ export class Lifebar {
 
   // ---- state
   reset() {
-    this.roundT = -1; this.endT = 0; this.shownKO = false; this.comboT = [0, 0]; this.comboN = [0, 0]; this.sndDone = new Set();
+    this.roundT = -1; this.endT = 0; this.shownKO = false; this.sndDone = new Set();
     this.mid = Array(8).fill(1); this.top = Array(8).fill(1); this.midHold = Array(8).fill(0); this.runners = new Map();
   }
   runner(key, animId) { let r = this.runners.get(key); if (!r) { r = new Anim(this.air.get(animId)); this.runners.set(key, r); } return r; }
@@ -188,14 +206,6 @@ export class Lifebar {
       if (v < this.mid[i]) { if (p.moveType === 'H' || p.life <= 0) this.midHold[i] = 24; else if (this.midHold[i] > 0) this.midHold[i]--; else this.mid[i] = Math.max(v, this.mid[i] - 0.006); }
       else this.mid[i] = v;
     });
-    const cmb = [0, 0];
-    for (const p of g.players) { const q = g.enemyOf(p); if (q && q.comboCount >= 2 && q.lastAttacker && q.lastAttacker.side === p.side) cmb[p.side] = Math.max(cmb[p.side], q.comboCount); }
-    this.comboPop = this.comboPop || [0, 0]; this.comboLive = this.comboLive || [false, false];
-    for (const i of [0, 1]) {
-      if (this.comboPop[i] > 0) this.comboPop[i]--;
-      if (cmb[i]) { if (cmb[i] !== this.comboN[i]) this.comboPop[i] = 8; this.comboN[i] = cmb[i]; this.comboT[i] = 0; this.comboLive[i] = true; }
-      else if (this.comboN[i]) { this.comboLive[i] = false; if (++this.comboT[i] > this.combo.display) this.comboN[i] = 0; }
-    }
   }
 
   // ---- drawing helpers
@@ -249,7 +259,16 @@ export class Lifebar {
 
   // a character's face sprite at (x, y), scaled like the lifebar says and by the character's own resolution
   drawFace(ctx, g, p, face, x, y, sc = face.sc) {
-    const sp = p.c.sff.sprites.get(face.spr[0] + ',' + face.spr[1]); if (!sp || !sp.w) return;
+    const sp = p.c.sff.sprites.get(face.spr[0] + ',' + face.spr[1]), small = face.spr[0] === 9000 && face.spr[1] === 0;
+    // the small portrait is 25x25 by convention: stand in a face shot when there is none, shrink one drawn much bigger
+    const std = 25, big = small && sp && sp.w && (sp.w * (p.c.ls || 1) > std * 1.3 || sp.h * (p.c.ls || 1) > std * 1.3);
+    if (small && (!sp || !sp.w || big)) {
+      const key = 'fit' + p.c.name + p.id; let im = this.cache.get(key);
+      if (im === undefined) { if (big) { const id = spriteToImageData(sp, this.g_pal(g, p, sp)); im = document.createElement('canvas'); im.width = id.width; im.height = id.height; im.getContext('2d').putImageData(id, 0, 0); } else im = faceShot(p.c.sff); this.cache.set(key, im); }
+      if (im) { const w = std * Math.abs(sc[0]), h = std * Math.abs(sc[1]); ctx.save(); ctx.translate(x + face.off[0], y + face.off[1]); ctx.scale(face.facing, 1); ctx.drawImage(im, 0, 0, w, h); ctx.restore(); }
+      return;
+    }
+    if (!sp || !sp.w) return;
     const key = 'face' + p.id + ':' + p.palSel; let e = this.cache.get(key + face.spr);
     if (e === undefined) { const id = spriteToImageData(sp, this.g_pal(g, p, sp)); const c = document.createElement('canvas'); c.width = id.width; c.height = id.height; c.getContext('2d').putImageData(id, 0, 0); e = { c, sp }; this.cache.set(key + face.spr, e); }
     ctx.save(); ctx.translate(x + face.off[0], y + face.off[1]); ctx.scale(face.facing * sc[0] * (p.c.ls || 1), sc[1] * (p.c.ls || 1)); ctx.drawImage(e.c, -sp.ox, -sp.oy); ctx.restore();
@@ -325,23 +344,6 @@ export class Lifebar {
       for (let k = 0; k < n; k++) { const ty = key[k] || 'n'; const el = wp.icons[ty] || wp.icons.n; if (el) this.drawElem(ctx, el, wp.pos[0] + wp.io[0] * k, wp.pos[1] + wp.io[1] * k); }
       if (w > this.wi.upto && wp.font) this.text(ctx, wp.font, String(w), wp.pos[0] + wp.foff[0], wp.pos[1] + wp.foff[1], fs);
     });
-    // combo counter: plain canvas text, so it stays legible with any screenpack and is clamped inside the screen (the pack's own position and font are only a hint)
-    {
-      const Wd = g.screenW || 320, y0 = Math.max(70, Math.min(150, this.combo.pos[1] || 86));
-      for (const i of [0, 1]) {
-        const n = this.comboN[i]; if (!n) continue;
-        const t = this.comboT[i], pop = (this.comboPop && this.comboPop[i]) || 0, left = i === 0;
-        const fade = this.comboLive && this.comboLive[i] ? 1 : Math.max(0, Math.min(1, (this.combo.display - t) / 20));
-        if (fade <= 0) continue;
-        const k = 1 + pop * 0.05, x = left ? 8 : Wd - 8;
-        ctx.save(); ctx.globalAlpha = fade; ctx.textAlign = left ? 'left' : 'right'; ctx.lineJoin = 'round'; ctx.miterLimit = 2;
-        ctx.font = 'bold ' + Math.round(30 * k) + 'px sans-serif'; ctx.lineWidth = 5; ctx.strokeStyle = '#000'; ctx.fillStyle = n >= 10 ? '#ff7a3a' : '#ffe14a';
-        ctx.strokeText(String(n), x, y0 + 26); ctx.fillText(String(n), x, y0 + 26);
-        ctx.font = 'bold 13px sans-serif'; ctx.lineWidth = 3.5; ctx.fillStyle = '#fff';
-        ctx.strokeText(n === 1 ? 'HIT' : 'HITS', x, y0 + 40); ctx.fillText(n === 1 ? 'HIT' : 'HITS', x, y0 + 40);
-        ctx.restore();
-      }
-    }
     // round / fight / KO announcements
     const rt = this.roundT, rd = this.round, c = this.cfg;
     if (rt >= c.roundTime && rt >= 0 && !R.finish && R.intro > 0) {

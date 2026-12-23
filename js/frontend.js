@@ -2,6 +2,7 @@
 // Ikemen GO (external/script/start.lua: f_cellMovement, f_drawCursor, f_updateDrawList, f_selectScreen).
 import { spriteToImageData, parseAct } from './sff.js';
 import { nums } from './motif.js';
+import { faceShot } from './lifebar.js';
 import { OptionsScreen } from './options.js';
 
 const MODES = [
@@ -136,18 +137,25 @@ export class FrontEnd {
   }
   drawVictory(ctx) {
     const m = this.m, V = this.VC, v = this.vic; m.drawBG(ctx, m.victoryBG, 0); if (!v) return;
-    const im = this.portrait(v.entry, V.spr[1], v.pal);
+    const im = this.portrait(v.entry, V.spr[1], v.pal) || this.portrait(v.entry, 1, v.pal);
     if (im) {
       const kk = this.resFix(v.entry); ctx.save();
       if (V.win) { ctx.beginPath(); ctx.rect(V.win[0], V.win[1], V.win[2] - V.win[0] + 1, V.win[3] - V.win[1] + 1); ctx.clip(); }
-      ctx.translate(V.off[0], V.off[1]); ctx.scale(V.facing * V.scale[0] * kk, V.scale[1] * kk); ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore();
+      this.bigPortrait(ctx, im, V.off, V.facing, V.scale[0] * kk, V.scale[1] * kk, V.win); ctx.restore();
     }
     m.font(ctx, V.nameFont, v.name, V.nameOff[0], V.nameOff[1]);
-    // the pack may name a font it doesn't ship (this one asks for font 5): fall back to the name font
-    const qf = m.fonts.has(V.qFont[0]) ? V.qFont : [m.fonts.has(V.nameFont[0]) ? V.nameFont[0] : [...m.fonts.keys()][0], 0, V.qFont[2]];
-    const [sx, sy] = V.qScale, w = V.qWin, maxW = w ? w[2] - w[0] - (V.qOff[0] - w[0]) : m.W - V.qOff[0] * 2, lh = V.qSp[1] || 22 * sy;
+    // The quote font is often a TrueType one (MS Sans Serif here), which has no bitmap to load: draw it with the device's sans-serif.
+    const bmp = m.fonts.has(V.qFont[0]), [sx, sy] = V.qScale, w = V.qWin, maxW = w ? w[2] - w[0] - (V.qOff[0] - w[0]) * 2 : m.W - V.qOff[0] * 2;
+    const size = Math.round(m.W / 32), lh = V.qSp[1] || (bmp ? 22 * sy : size * 1.3);
     ctx.save(); if (w) { ctx.beginPath(); ctx.rect(w[0], Math.min(w[1], w[3]), w[2] - w[0] + 1, Math.abs(w[3] - w[1]) + 1); ctx.clip(); }
-    this.wrap(qf, v.quote || V.qText, maxW, sx).forEach((ln, i) => m.font(ctx, qf, ln, V.qOff[0], V.qOff[1] + i * lh, sx, sy));
+    if (bmp) this.wrap(V.qFont, v.quote || V.qText, maxW, sx).forEach((ln, i) => m.font(ctx, V.qFont, ln, V.qOff[0], V.qOff[1] + i * lh, sx, sy));
+    else {
+      ctx.font = 'bold ' + size + 'px sans-serif'; ctx.textAlign = V.qFont[2] > 0 ? 'left' : V.qFont[2] < 0 ? 'right' : 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = size / 6; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+      const lines = []; let line = '';
+      for (const word of String(v.quote || V.qText).split(/\s+/)) { const t = line ? line + ' ' + word : word; if (line && ctx.measureText(t).width > maxW) { lines.push(line); line = word; } else line = t; }
+      lines.push(line);
+      lines.forEach((ln, i) => { ctx.strokeText(ln, V.qOff[0], V.qOff[1] + i * lh); ctx.fillText(ln, V.qOff[0], V.qOff[1] + i * lh); });
+    }
     ctx.restore();
     m.drawBG(ctx, m.victoryBG, 1);
   }
@@ -205,6 +213,34 @@ export class FrontEnd {
       const f = pal > 1 && entry.ch.palFiles && entry.ch.palFiles[pal], po = pal > 1 && entry.ch.sff.palMap && entry.ch.sff.palMap.get('1,' + pal);
       const id = spriteToImageData(sp, f ? parseAct(f) : po || null); c = document.createElement('canvas'); c.width = id.width; c.height = id.height; c.getContext('2d').putImageData(id, 0, 0); c.sp = sp; }
     m.set(key, c); return c;
+  }
+  // A large portrait at the screenpack's position. One far bigger than the pack's window (art drawn for another
+  // resolution) is shrunk so the whole picture sits inside the window instead of showing a random corner of it.
+  bigPortrait(ctx, im, off, facing, sx, sy, win) {
+    if (win) {
+      const ww = Math.abs(win[2] - win[0]) + 1, wh = Math.abs(win[3] - win[1]) + 1;
+      if (im.width * Math.abs(sx) > ww * 1.25 && im.height * Math.abs(sy) > wh * 1.25) {
+        const s = Math.min(ww / im.width, wh / im.height), x = Math.min(win[0], win[2]) + ww / 2, y = Math.min(win[1], win[3]) + wh - im.height * s;
+        ctx.translate(x, y); ctx.scale(facing * s, s); ctx.drawImage(im, -im.width / 2, 0); return;
+      }
+    }
+    ctx.translate(off[0], off[1]); ctx.scale(facing * sx, sy); ctx.drawImage(im, -im.sp.ox, -im.sp.oy);
+  }
+  // The small picture in a select cell. A character without one gets a face shot cut from the standing sprite, and a
+  // picture drawn far bigger than the cell (MUGEN would let it spill over the neighbours) is shrunk to fit.
+  cellPortrait(ctx, e, x, y) {
+    const S = this.S, im = this.portrait(e, S.portrait[1]) || this.faceShot(e); if (!im) return false;
+    const k = this.resFix(e), sx = S.pScale[0] * k, sy = S.pScale[1] * k, [cw, ch] = S.size;
+    if (im.fit || im.width * Math.abs(sx) > cw * 1.2 || im.height * Math.abs(sy) > ch * 1.2) {
+      const s = Math.min(cw / im.width, ch / im.height), w = im.width * s, h = im.height * s;
+      ctx.drawImage(im, x + (cw - w) / 2, y + (ch - h) / 2, w, h);
+    } else { ctx.save(); ctx.translate(x + S.pOff[0], y + S.pOff[1]); ctx.scale(sx, sy); ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore(); }
+    return true;
+  }
+  faceShot(entry) {
+    let m = this.pimg.get(entry); if (!m) this.pimg.set(entry, m = new Map());
+    if (!m.has('face')) m.set('face', faceShot(entry.ch.sff));
+    return m.get('face');
   }
   // character scale to motif units: portraitscale * motif width / char localcoord width (Ikemen motif.go)
   resFix(entry) { return (entry.ch.ls || 1) * this.m.W / 320; }
@@ -433,9 +469,8 @@ export class FrontEnd {
         const kk = this.resFix(list[k].e), sp = P.spacing || [i === 0 ? 40 : -40, 0];
         ctx.save();
         if (P.win) { ctx.beginPath(); ctx.rect(P.win[0], P.win[1], P.win[2] - P.win[0] + 1, P.win[3] - P.win[1] + 1); ctx.clip(); }
-        ctx.translate(P.off[0] + sp[0] * k, P.off[1] + sp[1] * k); ctx.scale(P.facing * P.scale[0] * kk, P.scale[1] * kk);
         if (k > 0) ctx.globalAlpha = 0.85;
-        ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore();
+        this.bigPortrait(ctx, im, [P.off[0] + sp[0] * k, P.off[1] + sp[1] * k], P.facing, P.scale[0] * kk, P.scale[1] * kk, P.win); ctx.restore();
       }
       c.picks.forEach((pk, k) => m.font(ctx, P.nameFont, pk.entry.name, P.nameOff[0] + P.nameSp[0] * k, P.nameOff[1] + P.nameSp[1] * k));
     }
@@ -463,8 +498,7 @@ export class FrontEnd {
         const k = this.resFix(e);
         ctx.save();
         if (P.faceWin) { ctx.beginPath(); ctx.rect(P.faceWin[0], P.faceWin[1], P.faceWin[2] - P.faceWin[0] + 1, P.faceWin[3] - P.faceWin[1] + 1); ctx.clip(); }
-        ctx.translate(P.faceOff[0], P.faceOff[1]); ctx.scale(P.faceFacing * P.faceScale[0] * k, P.faceScale[1] * k);
-        ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore();
+        this.bigPortrait(ctx, im, P.faceOff, P.faceFacing, P.faceScale[0] * k, P.faceScale[1] * k, P.faceWin); ctx.restore();
       }
       // names of the members chosen so far, then the one under the cursor (stacked by name.spacing)
       const names = c.picks.map(x => x.entry.name); if (!c.done) names.push(hov && hov.random ? 'Random' : e.name);
@@ -478,12 +512,10 @@ export class FrontEnd {
       if (e && e.random) {
         const R = S.random, se = this.shown(e);
         if (R.spr) m.sprite(ctx, R.spr[0], R.spr[1], x, y, { sx: R.sc[0], sy: R.sc[1] });
-        else if (se) { const im = this.portrait(se, S.portrait[1]), k = this.resFix(se); if (im) { ctx.save(); ctx.translate(x + S.pOff[0], y + S.pOff[1]); ctx.scale(S.pScale[0] * k, S.pScale[1] * k); ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore(); } }
+        else if (se) this.cellPortrait(ctx, se, x, y);
         if (!R.spr) { ctx.fillStyle = '#fff'; ctx.font = 'bold 18px sans-serif'; ctx.fillText('?', x + S.size[0] / 2 - 5, y + S.size[1] / 2 + 6); }
       } else if (e) {
-        const im = this.portrait(e, S.portrait[1]), k = this.resFix(e);
-        if (im) { ctx.save(); ctx.translate(x + S.pOff[0], y + S.pOff[1]); ctx.scale(S.pScale[0] * k, S.pScale[1] * k); ctx.drawImage(im, -im.sp.ox, -im.sp.oy); ctx.restore(); }
-        else { ctx.fillStyle = '#fff'; ctx.font = '10px sans-serif'; ctx.fillText(e.name.slice(0, 8), x + 3, y + S.size[1] / 2); }
+        if (!this.cellPortrait(ctx, e, x, y)) { ctx.fillStyle = '#fff'; ctx.font = '10px sans-serif'; ctx.fillText(e.name.slice(0, 8), x + 3, y + S.size[1] / 2); }
       }
     }
     // cursors: a done marker on every chosen cell, the animated cursor while still choosing

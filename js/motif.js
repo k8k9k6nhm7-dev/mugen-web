@@ -5,6 +5,7 @@ import { parseSff, spriteToImageData } from './sff.js';
 import { parseAir } from './air.js';
 import { parseSnd } from './snd.js';
 import { Fnt } from './lifebar.js';
+import { parseCombo } from './combo.js';
 import { AnimRunner } from './entities.js';
 import { blendOf } from './stage.js';
 
@@ -88,21 +89,34 @@ export class Motif {
     const sndK = fp(F.get('snd'), 'data'); m.snd = sndK ? parseSnd(await R.get(sndK)) : new Map();
     m.anims = parseAir(text);
     m.fonts = new Map();
-    for (let i = 1; i <= 9; i++) {
-      const name = strv(F.get('font' + i)); if (!name) continue;
-      const k = fp(name, 'data', 'font', 'data/font');
+    const loadFonts = async (files2, dir2, into) => {
+      for (let i = 1; i <= 9; i++) {
+        const name = strv(files2.get('font' + i)); if (!name) continue;
+      const k = R.find(name, dir2, 'data', 'font', 'data/font');
       if (!k) continue;
       try {
-        if (/\.fnt$/i.test(k)) m.fonts.set(i, new FntV1(new Fnt(await R.get(k))));
+        if (/\.fnt$/i.test(k)) into.set(i, new FntV1(new Fnt(await R.get(k))));
         else {
           const dtext = dec(await R.get(k));
           if (/type\s*=\s*truetype/i.test(dtext)) continue;                       // TrueType fonts are not supported (only the infobox uses one)
           const fileLine = /^\s*file\s*=\s*(.+?)\s*(;.*)?$/im.exec(dtext);
           const kd = k.includes('/') ? k.slice(0, k.lastIndexOf('/')) : '';
           const sk = fileLine && R.find(fileLine[1].trim(), kd, 'data', 'font');
-          if (sk) m.fonts.set(i, new FntV2(dtext, await parseSff(await R.get(sk))));
+          if (sk) into.set(i, new FntV2(dtext, await parseSff(await R.get(sk))));
         }
       } catch (e) { console.warn('font ' + name, e); }
+      }
+    };
+    await loadFonts(F, dir, m.fonts);
+    // the pack's own lifebar ([Files] fight): only its combo counter is taken from it
+    const fightK = fp(F.get('fight'), 'data');
+    if (fightK) {
+      try {
+        const ini = parseIni(dec(await R.get(fightK)));
+        const sec = n => { const x = ini.find(s => s.name.toLowerCase() === n), mp = new Map(); if (x) for (const l of x.lines) if (l.key) mp.set(l.key, l.value); return mp; };
+        const fonts = new Map(); await loadFonts(sec('files'), fightK.includes('/') ? fightK.slice(0, fightK.lastIndexOf('/')) : '', fonts);
+        m.combo = parseCombo(sec('combo'), nums(sec('info').get('localcoord'))[0] || 320, fonts);
+      } catch (e) { console.warn('screenpack lifebar', e); }
     }
     m.cache = new Map(); m.runners = new Map();
     m.title = m.sec('Title Info'); m.select = m.sec('Select Info');
