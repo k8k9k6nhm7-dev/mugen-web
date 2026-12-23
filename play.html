@@ -117,6 +117,7 @@ body.touch.sheet .tui{display:none}
   <div class="grp wide">
     <button class="btn" id="fs" type="button" title="Fullscreen (Alt+Enter)">Fullscreen</button>
     <label class="row desk"><span>debug</span><input id="dbg" type="checkbox"></label>
+    <label class="row"><span>Error log</span><input id="errlog" type="checkbox" checked></label>
     <label class="row"><span>Volume</span><input id="vol" type="range" min="0" max="100" value="60" style="width:70px"></label>
   </div>
   <div class="sec tonly">Touch controls</div>
@@ -128,7 +129,7 @@ body.touch.sheet .tui{display:none}
     <label class="row"><span>Special-move list</span><input id="tmoveopt" type="checkbox" checked></label>
     <label class="row"><span>Touch controls</span><select id="tmode"><option value="auto">Auto</option><option value="on">Always on</option><option value="off">Off</option></select></label>
   </div>
-  <span id="help" class="desk">1P: arrows/WASD · Z X C = a b c · Q E R = x y z (2P mode: P1 WASD + F G H / R T Y, P2 arrows + J K L / U I O) · Esc = pause menu · F2 = screenpack menu · F3 = P2 mode · F7/F8 = AI level · Tag matches: Space = swap (P1 alone) · B / N = swap fwd / back (2P mode: P1 B N, P2 . ,) · Controller: D-pad/stick, X Y RB = a b c, A B RT = x y z, Start, LB/LT = tag, Back = menu · F9 = touch controls · Tab/Enter reach the buttons above · Alt+Enter = fullscreen · drop or paste (Cmd/Ctrl+V) a zip or folder to load it · Pause = pause · F4 = restart round · on the select screen A/B/C/X/Y/Z pick colours 1-6 (hold Start for 7-12)</span>
+  <span id="help" class="desk">1P: arrows/WASD · Z X C = a b c · Q E R = x y z (2P mode: P1 WASD + F G H / R T Y, P2 arrows + J K L / U I O) · Esc = pause menu · F2 = screenpack menu · F3 = P2 mode · F7/F8 = AI level · Tag matches: Space = swap (P1 alone) · B / N = swap fwd / back (2P mode: P1 B N, P2 . ,) · Controller: D-pad/stick, X Y RB = a b c, A B RT = x y z, Start, LB/LT = tag, Back = menu · F9 = touch controls · Tab/Enter reach the buttons above · Alt+Enter = fullscreen · drop or paste (Cmd/Ctrl+V) a zip or folder to load it · Pause = pause · F4 = restart round · during a fight’s intro or win pose any attack button skips it · on the select screen A/B/C/X/Y/Z pick colours 1-6 (hold Start for 7-12)</span>
 </header>
 <canvas id="cv" width="960" height="720"></canvas>
 <div id="log"></div>
