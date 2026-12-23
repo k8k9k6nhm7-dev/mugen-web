@@ -193,7 +193,8 @@ export class Player {
     a.loopTime = 0; for (let i = def.loopStart; i < def.frames.length; i++) a.loopTime += Math.max(0, def.frames[i].time);
     if (elem > 1) { a.elem = Math.min(elem - 1, def.frames.length - 1); a.curTime = a.starts[a.elem] || 0; }
   }
-  animTime() { const a = this.anim; return a.total === -1 ? 0 : a.curTime - a.total; }
+  // Ikemen anim.go: an action that holds its last frame (time -1) has totaltime -1, so AnimTime counts up from 1 and is never 0
+  animTime() { const a = this.anim; return a.def ? a.curTime - a.total : 0; }
   animElemNo(n) { return this.anim.elem + 1; }
   animElemTime(n) { const a = this.anim; if (!a.def || n < 1 || n > a.starts.length) return null; return a.curTime - a.starts[n - 1]; }
   tickAnim() {
@@ -222,9 +223,11 @@ export class Player {
     // do this on purpose (helper 90900 in Iron Man and Hawkeye); dropping it into state 0 would draw a second fighter.
     if (!sd && this.isHelper) { this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true; this.hitdef = null; this.physics = 'N'; this.vel = [0, 0]; return; }
     if (!sd) { this.warn('missing state ' + no + ' (was in ' + this.stateNo + (this.stateOwner && this.stateOwner !== this ? ', running ' + this.stateOwner.c.name + "'s states" : '') + (this.gh && this.gh.attackerName ? ', hit by ' + this.gh.attackerName : '') + ')'); if (no !== 0) return this.enterState(0, {}); return; }
-    this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true;
+    this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true; this.fresh = true;
     this.hitdef = null; this.moveContact = this.moveHit = this.moveGuarded = false; if (no < 5000 || no >= 6000) { /* keep targets within a state */ }
-    if (!opt.keepTargets) this.targets = [];
+    // Ikemen keeps targets across state changes (a throw moves on to its next state and still holds its victim); only a
+    // fighter who is out of gethit, and not in one of this fighter's states, stops being a target
+    if (!opt.keepTargets) this.targets = this.targets.filter(t => t.moveType === 'H' || t.stateOwner === this);
     const P = sd.params;
     const letter = (v) => (v ? v.trim()[0].toUpperCase() : 'U');
     const st = letter(P.type); if (st !== 'U') this.stateType = st;
@@ -351,6 +354,8 @@ export class Player {
       if (!ch || ++guard > 12) break;
       // a state change inside a state: new state's controllers run this same tick (Time = 0)
     }
+    // a state the engine itself enters from here on has not run yet: it must still see Time = 0 next tick
+    this.fresh = false;
     // Ikemen char.go: lying down (5110) ends by itself once down_recovertime (data.liedown.time) has run out; the state files don't have to say so
     if (this.hitPauseTime <= 0 && this.stateNo === 5110) {
       const gh = this.gh || (this.gh = {});
@@ -366,7 +371,7 @@ export class Player {
     }
     if (this.hitPauseTime <= 0) { this.physicsStep(); this.tickAnim(); }
     if (this.hitPauseTime <= 0) {
-      this.time++;
+      if (!this.fresh) this.time++;
       // MoveContact / MoveHit / MoveGuarded count the ticks since contact (1 on the first one), not counting hit pause
       if (this.moveContact) this.moveContact++; if (this.moveHit) this.moveHit++; if (this.moveGuarded) this.moveGuarded++;
     }
@@ -445,7 +450,8 @@ const CTRL = {
   hitoverride(p, c) {
     const spec = (c.params.attr || 'SCA, AA, AP').split(',').map(x => x.trim().toUpperCase());
     const slot = p.n(c, 'slot', 0); p.hitOverrides = p.hitOverrides.filter(h => h.slot !== slot);
-    p.hitOverrides.push({ slot, spec, stateno: p.n(c, 'stateno', 0), time: Math.max(1, p.n(c, 'time', 1)) + 1, forceair: p.n(c, 'forceair', 0) });
+    p.hitOverrides.push({ slot, spec, stateno: p.n(c, 'stateno', 0), time: Math.max(1, p.n(c, 'time', 1)) + 1, forceair: p.n(c, 'forceair', 0), keepstate: p.n(c, 'keepstate', 0) });
+    p.hitOverrides.sort((x, y) => x.slot - y.slot);   // the lowest slot that matches wins
   },
   reversaldef(p, c) {
     const spec = (c.params['reversal.attr'] || 'SCA, AA, AP').split(',').map(x => x.trim().toUpperCase());

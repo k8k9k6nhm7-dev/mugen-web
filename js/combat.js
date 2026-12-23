@@ -90,13 +90,44 @@ export function resolveHits(game) {
   for (const x of hits) if (!x.cancel) applyHit(game, x.a, x.d, x.h);
 }
 
+// Ikemen char.go hitResultCheck (releaseAllBoundTargets): a fighter who gets hit lets go of whoever he is holding, who
+// drops into the fall state 5050. Without this a throw interrupted by a third fighter leaves the victim hanging for good.
+function releaseHeld(game, holder) {
+  for (const t of game.players) {
+    if (t === holder || t.stateOwner !== holder) continue;
+    t.stateOwner = null; t.boundTo = null;
+    const gh = t.gh || (t.gh = {}); gh.fall = 1; gh.yaccel ||= t.consts('movement.yaccel')[0];
+    t.enterState(5050, {}); t.stateType = 'A'; t.moveType = 'H'; t.physics = 'N';
+  }
+}
+
 export function applyHit(game, a, d, h, src, proj) {
   src = src || a; const root = a.root || a;
   h.used = true;
   const ov = d.hitOverrides.find(o => attrMatch(h.attr, o.spec));
-  if (ov) {
+  if (ov && ov.keepstate) {
+    // Ikemen HitOverride keepstate (super armor): the hit lands (damage, pause, spark, sound, power) but the victim keeps his state and velocity
+    const am = (a.attackMul || root.attackMul || [1])[0], cd = d.customDefense || 1;
+    const raw = h.damage[0] * a.consts('data.attack')[0] / 100 * am * 100 / (Math.max(1, d.consts('data.defence')[0]) * cd);
+    const dmg = raw > 0 ? Math.max(1, Math.round(raw)) : 0;
+    if (d.life - dmg > 0 || !h.kill) {       // a killing blow goes through the armor and is handled as an ordinary hit below
+      if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = a.targets.filter(t => t !== d); a.hitPauseTime = h.pausetime[0]; }
+      else (a.projEvents ||= new Map()).set(src.id, { type: 'hit', tick: game.tickCount });
+      releaseHeld(game, d);
+      d.hitPauseTime = h.pausetime[1];
+      d.life = Math.max(1, d.life - dmg); d.lastHurt = game.tickCount;
+      const gp = h.givepower[0] >= 0 ? h.givepower[0] : Math.floor(h.damage[0] * 0.7);
+      root.power = Math.min(root.consts('data.power')[0], root.power + gp);
+      d.power = Math.min(d.consts('data.power')[0], d.power + Math.floor(h.damage[0] * 0.3));
+      spawnSpark(game, a, d, h, src, proj, false);
+      const s = h.hitSound; if (s && s.g >= 0 && s.n >= 0) game.playSound(a, s.fight ? null : a.c.snd, s.g, s.n, { channel: h.hitSndCh, fight: s.fight });
+      return;
+    }
+  }
+  if (ov && !ov.keepstate) {
     // Ikemen char.go hitResultCheck: an overridden hit never makes the victim a target, so TargetState / TargetBind can't grab him
     if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = a.targets.filter(t => t !== d); a.hitPauseTime = h.pausetime[0]; } d.hitPauseTime = h.pausetime[1];
+    releaseHeld(game, d);
     d.facing = src.pos[0] >= d.pos[0] ? 1 : -1; d.enterState(ov.stateno, {}); return;
   }
   const guarded = canGuard(d, h);
@@ -113,7 +144,7 @@ export function applyHit(game, a, d, h, src, proj) {
     }
   }
   if (proj) { (a.projEvents ||= new Map()).set(src.id, { type: guarded ? 'guard' : 'hit', tick: game.tickCount }); }
-  else { a.moveContact = 1; a.moveHit = guarded ? 0 : 1; a.moveGuarded = guarded ? 1 : 0; a.targets = [d]; }
+  else { a.moveContact = 1; a.moveHit = guarded ? 0 : 1; a.moveGuarded = guarded ? 1 : 0; if (!a.targets.includes(d)) a.targets = [...a.targets.filter(t => t.moveType === 'H'), d]; }
   const am = (a.attackMul || root.attackMul || [1])[0], cd = d.customDefense && (!d.defMulDelay || d.moveType === 'H') ? d.customDefense : 1;   // AttackMulSet / DefenceMulSet
   const atkMul = a.consts('data.attack')[0] / 100 * am, defMul = 100 / (Math.max(1, d.consts('data.defence')[0]) * cd);
   const rawDmg = (guarded ? h.damage[1] : h.damage[0]) * atkMul * defMul;
@@ -135,6 +166,7 @@ export function applyHit(game, a, d, h, src, proj) {
     d.lastAttacker = root;
     if (air || (d.moveType === 'H' && d.gh && d.gh.fall)) d.juggleUsed += a.juggleCost + (h.airJuggle || 0);
   }
+  if (!guarded) releaseHeld(game, d);
   const ko = d.life <= 0;
   const gh = d.gh = {
     fallShake: h.fallShake ? { ...h.fallShake } : null,
