@@ -49,7 +49,8 @@ export const T = {
   pi: () => Math.PI, e: () => Math.E,
   animelem: p => p.animElemNo(0),   // only reached by "AnimElem >= n" and the like; = and != are compiled separately
   stagevar: (p, name) => { const i = (p.g.stage && p.g.stage.info) || {}; return i[String(name).toLowerCase()] ?? ''; },
-  gametime: p => p.g.tickCount, roundstate: p => (p.g.round ? p.g.round.roundState() : 2), roundno: p => (p.g.round ? p.g.round.roundNo : 1), matchno: p => (p.g.round ? p.g.round.matchNo : 1), palno: p => (p.root || p).palSel || 1, ailevel: p => (p.root || p).aiLvl(), id: p => p.id, teamside: p => p.side + 1,
+  // ailevel as in Ikemen getAILevel: helpers of MUGEN 1.x characters read 0
+  gametime: p => p.g.tickCount, roundstate: p => (p.g.round ? p.g.round.roundState() : 2), roundno: p => (p.g.round ? p.g.round.roundNo : 1), matchno: p => (p.g.round ? p.g.round.matchNo : 1), palno: p => (p.root || p).palSel || 1, ailevel: p => (p.isHelper && p.c.mugen1 ? 0 : (p.root || p).aiLvl()), id: p => p.id, teamside: p => p.side + 1,
   movecontact: p => +p.moveContact || 0, movehit: p => +p.moveHit || 0, moveguarded: p => +p.moveGuarded || 0, movereversed: () => 0,
   hitfall: p => (p.gh.fall ? 1 : 0), fall: p => (p.gh.fall ? 1 : 0), hitover: p => (p.time >= (p.gh.hittime || 0) ? 1 : 0), hitshakeover: p => (p.hitPauseTime > 0 ? 0 : 1), hitpausetime: p => p.hitPauseTime || 0, numtarget: (p, id) => (id === undefined || id < 0 ? p.targets.length : p.targets.filter(t => t.gh && t.gh.id === id).length), numenemy: () => 1,
   numpartner: p => { const r = p.root || p; return p.g.players.filter(q => q !== r && q.side === r.side && q.life > 0).length; }, canrecover: p => (canRecover(p) ? 1 : 0), inguarddist: p => (inGuardDist(p) ? 1 : 0), win: p => (p.g.round && p.g.round.finish && p.g.round.win(p) ? 1 : 0), lose: p => (p.g.round && p.g.round.finish && p.g.round.lose(p) ? 1 : 0), hitcount: p => p.hitCount || 0, uniqhitcount: p => p.uniqHitCount || 0, map: (p, k) => { const v = p.maps && p.maps.get(String(k).toLowerCase()); return v === undefined ? 0 : v; }, gethitvar: (p, k) => { const v = p.gh[String(k).toLowerCase()]; return v === undefined ? 0 : (v === true ? 1 : v === false ? 0 : v); },
@@ -177,8 +178,11 @@ export class Player {
   // ---- animation
   // ownerPlayer: ChangeAnim2 draws the animation from the state owner's air/sprite files (a throw victim in the thrower's pose)
   setAnim(no, elem = 0, ownerPlayer = null) {
-    this.animOwner = ownerPlayer && ownerPlayer !== this ? ownerPlayer : null;
-    const def = (this.animOwner ? this.animOwner.c : this.c).anims.get(no);
+    const owner = ownerPlayer && ownerPlayer !== this ? ownerPlayer : null;
+    const def = (owner ? owner.c : this.c).anims.get(no);
+    // a number with no action leaves the current animation playing (Ikemen changeAnimEx); -2 is the one blank animation
+    if (!def && no !== -2 && this.anim.def) return;
+    this.animOwner = owner;
     const a = this.anim;
     a.no = no; a.def = def || null; a.elem = 0; a.elemTime = 0; a.curTime = 0; a.starts = [];
     if (!def) { a.total = 0; a.loopTime = 0; return; }
@@ -214,6 +218,9 @@ export class Player {
   }
   enterState(no, opt) {
     const sd = this.getState(no);
+    // A helper sent to a state nothing defines just sits there with no controllers (Ikemen: an empty state). Tag add-ons
+    // do this on purpose (helper 90900 in Iron Man and Hawkeye); dropping it into state 0 would draw a second fighter.
+    if (!sd && this.isHelper) { this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true; this.hitdef = null; this.physics = 'N'; this.vel = [0, 0]; return; }
     if (!sd) { this.warn('missing state ' + no + ' (was in ' + this.stateNo + (this.stateOwner && this.stateOwner !== this ? ', running ' + this.stateOwner.c.name + "'s states" : '') + (this.gh && this.gh.attackerName ? ', hit by ' + this.gh.attackerName : '') + ')'); if (no !== 0) return this.enterState(0, {}); return; }
     this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true;
     this.hitdef = null; this.moveContact = this.moveHit = this.moveGuarded = false; if (no < 5000 || no >= 6000) { /* keep targets within a state */ }
@@ -435,7 +442,6 @@ const CTRL = {
     const group = Math.trunc(num(p.ev(g)(p))), no = Math.trunc(num(p.ev(parts[1] || '0')(p)));
     p.g.playSound(p, pre === 'F' ? null : p.c.snd, group, no, { volume: p.n(c, 'volume', 0), freqmul: p.n(c, 'freqmul', 1), pan: p.n(c, 'pan', 0), channel: p.has(c, 'channel') ? p.n(c, 'channel') : -1, loop: p.n(c, 'loop', 0), fight: pre === 'F' });
   },
-  stopsnd(p, c) { p.g.audio.stopAll(p.id); },
   hitoverride(p, c) {
     const spec = (c.params.attr || 'SCA, AA, AP').split(',').map(x => x.trim().toUpperCase());
     const slot = p.n(c, 'slot', 0); p.hitOverrides = p.hitOverrides.filter(h => h.slot !== slot);

@@ -50,7 +50,11 @@ export class Stage {
     const lc = pair('StageInfo', 'localcoord', [320, 240]);
     st.ls = 320 / lc[0];
     const ls = st.ls;
-    st.zoffset = num('StageInfo', 'zoffset', 0) * ls;
+    // Ikemen camera.go aspectcorrection: a stage wider than the screen's 4:3 (1280x720) is shorter than 240 here, so floor and
+    // backgrounds move down together, by half the gap plus whatever overdrawlow doesn't cover.
+    const gap = lc[1] * ls - 240;
+    st.shiftY = gap < 0 ? -Math.min(0, gap + Math.min(-gap / 2, num('Camera', 'overdrawlow', 0) * ls)) : 0;
+    st.zoffset = num('StageInfo', 'zoffset', 0) * ls + st.shiftY;
     st.autoturn = num('StageInfo', 'autoturn', 1) !== 0;
     st.hires = num('StageInfo', 'hires', 0) !== 0;
     st.scale = [num('StageInfo', 'xscale', 1), num('StageInfo', 'yscale', 1)];
@@ -187,7 +191,7 @@ export class Stage {
       if (!(px > 0) || !(py > 0)) continue;
       // axis position on screen (frame offsets from the AIR data move it too)
       let ax = 160 + sclx * (x + fr.x * 0), ay = scly * y;   // bg x, y are in sprite-scale units
-      ax = 160 + sclx * x; ay = scly * y;
+      ax = 160 + sclx * x; ay = scly * y + (this.shiftY || 0);
       ax += fr.x * px; ay += fr.y * py;
       ctx.save();
       ctx.imageSmoothingEnabled = px < 1 || py < 1;

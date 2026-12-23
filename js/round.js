@@ -38,7 +38,7 @@ export class Round {
     this.effLoss = [false, false];
     this.winPoseTime = this.cfg.overWin; this.winWait = this.cfg.forceWin;
     this.slowTime = this.cfg.slowTime; this.counted = false; this.fightShown = 0;
-    g.helpers = []; g.explods = []; g.projectiles = []; g.pause = null; g.shake = null; g.sparks = []; g.fx = []; g.koTimer = 0;
+    g.audio.stopFighters(); g.helpers = []; g.explods = []; g.projectiles = []; g.pause = null; g.shake = null; g.sparks = []; g.fx = []; g.koTimer = 0;
     g.resetStageView(); if (!g.stage) g.camera.x = 0; if (g.lifebar) g.lifebar.reset();
     g.ghosts = []; if (g.teams) g.teams.forEach(t => { t.cool = 0; });
     // everyone on a team starts the round fresh (Tag keeps its waiting members here too)

@@ -305,6 +305,7 @@ cv.addEventListener('pointerdown', e => {
 
 // Match decided: say so, then go back to the screenpack menu if one is loaded (otherwise "Restart match" starts a new one)
 game.onMatchEnd = R => {
+  setTimeout(() => { if (R.done) game.audio.stopFighters(); }, 3000);
   const w = R.wins, mw = R.matchWinner();
   const res = mw < 0 ? 'Match drawn' : game.sideName(mw) + (game.teams && game.teams[mw].n > 1 ? "'s team" : '') + ' wins the match';
   $('log').textContent = res + ' (' + w[0] + '-' + w[1] + ').' + (fe ? '' : ' Press Restart match to play again.');

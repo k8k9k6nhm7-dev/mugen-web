@@ -7,7 +7,12 @@ export function parseAir(text) {
     const sc = raw.indexOf(';'); if (sc >= 0) raw = raw.slice(0, sc);
     const line = raw.trim(); if (!line) continue;
     let m = /^\[\s*begin\s+action\s+(-?\d+)\s*\]/i.exec(line);
-    if (m) { cur = { id: +m[1], frames: [], loopStart: 0 }; anims.set(cur.id, cur); defBoxes = {}; pend = {}; continue; }
+    if (m) {
+      // a repeated action number: the first block wins (Ikemen anim.go), unless it was empty and this one follows it directly
+      const last = cur; cur = { id: +m[1], frames: [], loopStart: 0 };
+      const old = anims.get(cur.id); if (!old || (old === last && !old.frames.length)) anims.set(cur.id, cur);
+      defBoxes = {}; pend = {}; continue;
+    }
     if (!cur) continue;
     if (/^loopstart/i.test(line)) { cur.loopStart = cur.frames.length; continue; }
     m = /^clsn([12])(default)?\s*(?:\[\s*(\d+)\s*\])?\s*:\s*(\d+)/i.exec(line);

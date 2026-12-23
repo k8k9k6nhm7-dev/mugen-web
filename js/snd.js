@@ -44,7 +44,23 @@ export class AudioManager {
     if (!this.ctx || !snd) return;
     if (this.ctx.state !== 'running') { this.unlock(); if (this.ctx.state !== 'running') return; }
     const e = snd.get(group + ',' + num); if (!e) return;
-    const buf = await this.decode(e); if (!buf) return;
+    // No waiting once decoded: a StopSnd (or the helper vanishing) on the same tick must find the sound. While a loop is
+    // still being decoded, a placeholder stands in so that the same stop calls can cancel it.
+    let buf = e.buffer;
+    if (!buf) {
+      const wait = opts.loop ? { src: { stop() {} }, owner: opts.owner, channel: opts.channel } : null;
+      if (wait) (this.loops ||= new Set()).add(wait);
+      buf = await this.decode(e);
+      if (wait && !this.loops.delete(wait)) return;   // stopped before it ever started
+      if (!buf) return;
+    }
+    // Some characters restart a long sound every few ticks (Thanos' rock super: a 1.5 s rumble every 5), which piles up
+    // into a roar. A long sound from the same fighter is not started again within half a second of itself.
+    if (buf.duration > 0.6 && opts.owner !== 'lifebar' && !(opts.channel >= 0)) {
+      const last = (this.started ||= new WeakMap()).get(e) || new Map(), now = this.ctx.currentTime;
+      if (now - (last.get(opts.owner) ?? -1) < 0.5) return;
+      last.set(opts.owner, now); this.started.set(e, last);
+    }
     const src = this.ctx.createBufferSource(); src.buffer = buf;
     if (opts.freqmul && opts.freqmul > 0) src.playbackRate.value = opts.freqmul;
     src.loop = !!opts.loop;
@@ -53,13 +69,18 @@ export class AudioManager {
     if ((opts.pan || opts.channel >= 0) && this.ctx.createStereoPanner) { const pn = this.ctx.createStereoPanner(); pn.pan.value = Math.max(-1, Math.min(1, (opts.pan || 0) / 128)); g.connect(pn); node = pn; }
     node.connect(this.master);
     if (opts.channel !== undefined && opts.channel >= 0) { const key = opts.owner + ':' + opts.channel; const old = this.channels.get(key); if (old) { try { old.stop(); } catch {} } this.channels.set(key, src); if (!this.pans) this.pans = new Map(); this.pans.set(key, node.pan ? node : null); }
+    // looping sounds never end by themselves: remember who started each, so they can be stopped with that helper or round
+    if (src.loop) { const l = { src, owner: opts.owner, channel: opts.channel }; (this.loops ||= new Set()).add(l); src.onended = () => this.loops.delete(l); }
     src.start();
   }
-  stopAllOwners() { for (const [k, s] of this.channels) { try { s.stop(); } catch {} } this.channels.clear(); }
+  stopLoops(match) { for (const l of this.loops || []) if (match(l)) { try { l.src.stop(); } catch {} this.loops.delete(l); } }
+  // a new round or match: nothing a fighter started carries over
+  stopFighters() { this.stopLoops(l => l.owner !== 'lifebar'); for (const [k, s] of this.channels) if (!k.startsWith('lifebar:')) { try { s.stop(); } catch {} this.channels.delete(k); } }
+  stopAllOwners() { this.stopLoops(l => l.owner !== 'lifebar'); for (const [k, s] of this.channels) { try { s.stop(); } catch {} } this.channels.clear(); }
   // SndPan: re-pan a sound that is already playing on a channel (needs a panner, so only sounds started with a pan or created before panning)
   panChannel(owner, ch, pan) { for (const [k, n] of this.pans || []) if (n && n.pan && (ch < 0 ? k.startsWith(owner + ':') : k === owner + ':' + ch)) n.pan.value = Math.max(-1, Math.min(1, pan / 128)); }
-  stopChannel(owner, ch) { const key = owner + ':' + ch; const s = this.channels.get(key); if (s) { try { s.stop(); } catch {} this.channels.delete(key); } }
-  stopAll(owner) { for (const [k, s] of this.channels) if (k.startsWith(owner + ':')) { try { s.stop(); } catch {} this.channels.delete(k); } }
+  stopChannel(owner, ch) { this.stopLoops(l => l.owner === owner && l.channel === ch); const key = owner + ':' + ch; const s = this.channels.get(key); if (s) { try { s.stop(); } catch {} this.channels.delete(key); } }
+  stopAll(owner) { this.stopLoops(l => l.owner === owner); for (const [k, s] of this.channels) if (k.startsWith(owner + ':')) { try { s.stop(); } catch {} this.channels.delete(k); } }
 
   // Generated stand-ins for the engine's common hit/guard sounds (we don't ship or load fight.snd).
   synth(group, num) {

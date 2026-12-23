@@ -197,7 +197,7 @@ export class Game {
       for (const p of this.players) if (p.hitPauseTime <= 0 || true) { p.updateCommandsOnly(); }
       if (ps.owner && el < ps.move) ps.owner.step();
       for (const h of this.helpers) if (el < (ps.sup ? h.superMoveTime : h.pauseMoveTime)) h.step();   // Helper supermovetime / pausemovetime
-      this.helpers = this.helpers.filter(h => !h.destroyed);
+      this.dropHelpers();
       if (--ps.t <= 0) this.pause = null;
       tickFx(this);
       this.tickCount++; return;
@@ -206,7 +206,7 @@ export class Game {
     for (const p of this.players) p.step();
     if (R) R.step();
     for (const h of this.helpers) h.step();
-    this.helpers = this.helpers.filter(h => !h.destroyed);
+    this.dropHelpers();
     for (const p of this.chars()) if (p.aimg) this.recAfterImage(p);
     updateExplods(this);
     updateProjectiles(this, projectileOnHit(this), projectileCanHit(this));
@@ -320,8 +320,11 @@ export class Game {
   comboStyle() { return this.screenCombo || (this.lifebar && this.lifebar.combo) || null; }
   clearLifebar() { this.lifebar = null; }
   newMatch() { if (this.round) this.round.newMatch(); else this.round = new Round(this); if (this.lifebar) { this.round.applyCfg(this.lifebar.cfg); this.round.start(); } }
+  // a destroyed helper takes its looping sounds with it (nothing else could stop them)
+  dropHelpers() { this.helpers = this.helpers.filter(h => { if (h.destroyed) this.audio.stopLoops(l => l.owner === h.id); return !h.destroyed; }); }
   speed() { return (this.round ? this.round.speed() : 1) * (this.opts ? this.opts.speedMul : 1); }
   reset() {
+    this.audio.stopFighters();
     this.round = null;
     this.players.forEach((p, i) => {
       p.life = p.consts('data.life')[0]; p.power = 0; p.pos = [this.startX(i), 0]; p.vel = [0, 0]; p.facing = this.startPos ? this.startPos[i].facing : (i === 0 ? 1 : -1);

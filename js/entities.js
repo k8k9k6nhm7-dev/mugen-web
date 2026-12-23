@@ -85,7 +85,7 @@ export function spawnHelper(p, c) {
   const mt = k => { const v = p.has(c, k) ? p.n(c, k) : 0; return v < 0 ? Infinity : v; };
   h.superMoveTime = mt('supermovetime'); h.pauseMoveTime = mt('pausemovetime');
   h.life = 1000; h.ownpal = p.n(c, 'ownpal', 0) !== 0; h.palSel = h.ownpal ? p.palSel : 0;
-  h.stateOwner = null; h.enterState(p.n(c, 'stateno', 0), { ctrl: true });
+  h.stateOwner = null; h.ctrl = true; h.enterState(p.n(c, 'stateno', 0), {});   // helpers start with control, unless the statedef says ctrl = 0
   g.helpers.push(h); return h;
 }
 

@@ -21,6 +21,7 @@ export async function loadCharacter(files, defKey, commonText) {
   };
   const get = (k) => iniGet(ini, 'Files', k);
   const ch = { name: iniGet(ini, 'Info', 'displayname') || iniGet(ini, 'Info', 'name') || defKey, warnings: [] };
+  ch.mugen1 = /^\s*1\./.test(iniGet(ini, 'Info', 'mugenversion') || '');
   // [Quotes] victoryN = "text" (N 0..99), picked by the VictoryQuote controller
   ch.quotes = new Map();
   // MUGEN characters usually keep [Quotes] in one of their CNS files rather than in the .def, so both are read

@@ -135,6 +135,14 @@ export class FrontEnd {
     }
     return out;
   }
+  // a mixed-case font of the pack with real word spacing (some have a 2 px space, which runs words together)
+  quoteFont() {
+    for (const [no, f] of this.m.fonts) {
+      const a = f && f.glyphs && f.glyphs.get(97), A = f && f.glyphs && f.glyphs.get(65);
+      if (a && A && (a.w !== A.w || a.h !== A.h) && f.size[0] >= f.size[1] * 0.3) return no;
+    }
+    return null;
+  }
   drawVictory(ctx) {
     const m = this.m, V = this.VC, v = this.vic; m.drawBG(ctx, m.victoryBG, 0); if (!v) return;
     const im = this.portrait(v.entry, V.spr[1], v.pal) || this.portrait(v.entry, 1, v.pal);
@@ -144,11 +152,21 @@ export class FrontEnd {
       this.bigPortrait(ctx, im, V.off, V.facing, V.scale[0] * kk, V.scale[1] * kk, V.win); ctx.restore();
     }
     m.font(ctx, V.nameFont, v.name, V.nameOff[0], V.nameOff[1]);
-    // The quote font is often a TrueType one (MS Sans Serif here), which has no bitmap to load: draw it with the device's sans-serif.
-    const bmp = m.fonts.has(V.qFont[0]), [sx, sy] = V.qScale, w = V.qWin, maxW = w ? w[2] - w[0] - (V.qOff[0] - w[0]) * 2 : m.W - V.qOff[0] * 2;
-    const size = Math.round(m.W / 32), lh = V.qSp[1] || (bmp ? 22 * sy : size * 1.3);
+    // The quote font is often a TrueType one (MS Sans Serif here) that the pack doesn't ship: stand in one of the pack's own.
+    // Only a pack with no usable bitmap font at all gets the device's sans-serif.
+    const alt = m.fonts.has(V.qFont[0]) ? null : this.quoteFont() ?? (m.fonts.has(V.nameFont[0]) ? V.nameFont[0] : null);
+    const qFont = alt == null ? V.qFont : [alt, 0, V.qFont[2]];
+    const bmp = m.fonts.has(qFont[0]), [sx, sy] = V.qScale, w = V.qWin, maxW = w ? w[2] - w[0] - (V.qOff[0] - w[0]) * 2 : m.W - V.qOff[0] * 2;
+    const size = Math.round(m.W / 32), lh = V.qSp[1] || (bmp ? ((m.fonts.get(qFont[0]).size || [0, 22])[1] || 22) * sy * 1.1 : size * 1.3);
     ctx.save(); if (w) { ctx.beginPath(); ctx.rect(w[0], Math.min(w[1], w[3]), w[2] - w[0] + 1, Math.abs(w[3] - w[1]) + 1); ctx.clip(); }
-    if (bmp) this.wrap(V.qFont, v.quote || V.qText, maxW, sx).forEach((ln, i) => m.font(ctx, V.qFont, ln, V.qOff[0], V.qOff[1] + i * lh, sx, sy));
+    if (bmp) {
+      const text = v.quote || V.qText, own = qFont !== V.qFont, h = (m.fonts.get(qFont[0]).size || [0, 22])[1] || 22;
+      // the pack's scale is meant for its system font: the stand-in starts larger and shrinks only until the quote fits the window
+      const first = own ? Math.min(1, 28 / h) : sx;
+      let k = first, ky = own ? first : sy, lines = this.wrap(qFont, text, maxW, k), step = V.qSp[1] || h * ky * 1.05;
+      while (own && w && k > first * 0.6 && V.qOff[1] + (lines.length - 1) * step > Math.max(w[1], w[3])) { k -= first * 0.05; ky = k; lines = this.wrap(qFont, text, maxW, k); step = h * ky * 1.05; }
+      lines.forEach((ln, i) => m.font(ctx, qFont, ln, V.qOff[0], V.qOff[1] + (own ? h * ky * 0.3 : 0) + i * step, k, ky));
+    }
     else {
       ctx.font = 'bold ' + size + 'px sans-serif'; ctx.textAlign = V.qFont[2] > 0 ? 'left' : V.qFont[2] < 0 ? 'right' : 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = size / 6; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
       const lines = []; let line = '';
