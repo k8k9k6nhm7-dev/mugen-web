@@ -130,7 +130,7 @@ export function applyHit(game, a, d, h, src, proj) {
     if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = a.targets.filter(t => t !== d); a.hitPauseTime = h.pausetime[0]; } d.hitPauseTime = h.pausetime[1];
     releaseHeld(game, d);
     d.stateOwner = null; d.boundTo = null;
-    d.facing = src.pos[0] >= d.pos[0] ? 1 : -1; d.enterState(ov.stateno, {}); return;
+    d.facing = src.pos[0] >= d.pos[0] ? 1 : -1; if (ov.stateno >= 0) d.enterState(ov.stateno, {}); return;   // no stateno: the hit is just ignored
   }
   const guarded = canGuard(d, h);
   // Corner push (MUGEN *.cornerpush.veloff): a victim trapped against the screen edge cannot slide away, so the attacker is shoved back instead

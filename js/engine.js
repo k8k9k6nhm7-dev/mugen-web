@@ -458,7 +458,8 @@ const CTRL = {
   hitoverride(p, c) {
     const spec = (c.params.attr || 'SCA, AA, AP').split(',').map(x => x.trim().toUpperCase());
     const slot = p.n(c, 'slot', 0); p.hitOverrides = p.hitOverrides.filter(h => h.slot !== slot);
-    p.hitOverrides.push({ slot, spec, stateno: p.n(c, 'stateno', 0), time: Math.max(1, p.n(c, 'time', 1)) + 1, forceair: p.n(c, 'forceair', 0), keepstate: p.n(c, 'keepstate', 0) });
+    if (p.n(c, 'time', 1) === 0) return;   // time = 0 switches that slot off (how a parry is reset)
+    p.hitOverrides.push({ slot, spec, stateno: p.n(c, 'stateno', -1), time: Math.max(1, p.n(c, 'time', 1)) + 1, forceair: p.n(c, 'forceair', 0), keepstate: p.n(c, 'keepstate', 0) });
     p.hitOverrides.sort((x, y) => x.slot - y.slot);   // the lowest slot that matches wins
   },
   reversaldef(p, c) {
