@@ -44,7 +44,11 @@ export const T = {
   statetype: p => p.stateType, movetype: p => p.moveType, physics: p => p.physics, facing: p => p.facing,
   random: p => p.g.rand(1000), 'pos x': p => p.pos[0], 'pos y': p => p.pos[1], 'vel x': p => p.vel[0], 'vel y': p => p.vel[1],
   command: p => p.cmdSet, var: (p, n) => p.vars[n | 0] ?? 0, fvar: (p, n) => p.fvars[n | 0] ?? 0, sysvar: (p, n) => p.sysvars[n | 0] ?? 0, sysfvar: (p, n) => p.sysfvars[n | 0] ?? 0,
-  const: (p, name) => p.constVal(name), const240p: (p, name) => p.constVal(name), const480p: (p, name) => p.constVal(name), const720p: (p, name) => p.constVal(name),
+  const: (p, name) => p.constVal(name), // a value written for a 320/640/1280-wide screen, in this character's own units
+  const240p: (p, v) => num(v) * p.c.localcoord[0] / 320, const480p: (p, v) => num(v) * p.c.localcoord[0] / 640, const720p: (p, v) => num(v) * p.c.localcoord[0] / 1280,
+  pi: () => Math.PI, e: () => Math.E,
+  animelem: p => p.animElemNo(0),   // only reached by "AnimElem >= n" and the like; = and != are compiled separately
+  stagevar: (p, name) => { const i = (p.g.stage && p.g.stage.info) || {}; return i[String(name).toLowerCase()] ?? ''; },
   gametime: p => p.g.tickCount, roundstate: p => (p.g.round ? p.g.round.roundState() : 2), roundno: p => (p.g.round ? p.g.round.roundNo : 1), matchno: p => (p.g.round ? p.g.round.matchNo : 1), palno: p => (p.root || p).palSel || 1, ailevel: p => (p.root || p).aiLvl(), id: p => p.id, teamside: p => p.side + 1,
   movecontact: p => (p.moveContact ? 1 : 0), movehit: p => (p.moveHit ? 1 : 0), moveguarded: p => (p.moveGuarded ? 1 : 0), movereversed: () => 0,
   hitfall: p => (p.gh.fall ? 1 : 0), fall: p => (p.gh.fall ? 1 : 0), hitover: p => (p.time >= (p.gh.hittime || 0) ? 1 : 0), hitshakeover: p => (p.hitPauseTime > 0 ? 0 : 1), hitpausetime: p => p.hitPauseTime || 0, numtarget: (p, id) => (id === undefined || id < 0 ? p.targets.length : p.targets.filter(t => t.gh && t.gh.id === id).length), numenemy: () => 1,

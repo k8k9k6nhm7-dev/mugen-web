@@ -44,6 +44,7 @@ export class Stage {
     const num = (s, k, d) => { const v = nums(val(sec(ini, s), k)); return v.length && !Number.isNaN(v[0]) ? v[0] : d; };
     const pair = (s, k, d) => { const v = nums(val(sec(ini, s), k)); return v.length ? [Number.isNaN(v[0]) ? d[0] : v[0], v.length > 1 && !Number.isNaN(v[1]) ? v[1] : (v.length === 1 ? d[1] : d[1])] : d; };
     st.name = val(sec(ini, 'Info'), 'displayname') || val(sec(ini, 'Info'), 'name') || defKey;
+    st.info = Object.fromEntries(['name', 'displayname', 'author'].map(k => ['info.' + k, String(val(sec(ini, 'Info'), k) || '').replace(/^"|"$/g, '')]));   // for StageVar()
     st.warnings = [];
     // localcoord: world is 320 wide
     const lc = pair('StageInfo', 'localcoord', [320, 240]);

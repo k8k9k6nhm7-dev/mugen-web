@@ -1,8 +1,9 @@
 // MUGEN trigger-expression compiler: text -> closure f(player) -> number | string | Set.
 const AXIS = new Set(['pos', 'vel', 'p2dist', 'p1dist', 'p2bodydist', 'p1bodydist', 'parentdist', 'rootdist', 'screenpos', 'camerapos', 'enemydist']);
 const REDIR = new Set(['parent', 'root', 'enemy', 'enemynear', 'p2', 'p3', 'p4', 'target', 'partner', 'helper', 'playerid', 'p1']);
-const RAWARG = (n) => n.startsWith('const') || n === 'gethitvar' || n === 'map' || n === 'stagevar' || n === 'animelemtime_raw';
-const FLOAT_TRIG = new Set(['pos x', 'pos y', 'vel x', 'vel y', 'p2dist x', 'p2dist y', 'p2bodydist x', 'p2bodydist y', 'p1dist x', 'p1dist y', 'screenpos x', 'screenpos y', 'camerapos x', 'camerapos y', 'fvar', 'sysfvar', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'ln', 'log', 'enemydist x', 'enemydist y', 'parentdist x', 'parentdist y', 'rootdist x', 'rootdist y']);
+const RAWARG = (n) => (n.startsWith('const') && !/^const\d/.test(n)) ||   // Const720p(expr) takes a number, not a constant's name
+   n === 'gethitvar' || n === 'map' || n === 'stagevar' || n === 'animelemtime_raw';
+const FLOAT_TRIG = new Set(['pi', 'e', 'const240p', 'const480p', 'const720p', 'pos x', 'pos y', 'vel x', 'vel y', 'p2dist x', 'p2dist y', 'p2bodydist x', 'p2bodydist y', 'p1dist x', 'p1dist y', 'screenpos x', 'screenpos y', 'camerapos x', 'camerapos y', 'fvar', 'sysfvar', 'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'exp', 'ln', 'log', 'enemydist x', 'enemydist y', 'parentdist x', 'parentdist y', 'rootdist x', 'rootdist y']);
 const STR_CONST = /^([scalihun]|single|simul|turns|tag)$/i;
 
 function tokenize(s) {
@@ -220,7 +221,7 @@ function gen(n, T, warn) {
 }
 
 // Split "a, b(1,2), c" at top-level commas.
-const REDIR_TAIL = /(^|[^A-Za-z0-9_.])(parent|root|enemy|enemynear|p2|p3|p4|target|partner|helper|playerid|p1)\s*(\([^()]*\))?\s*$/i;
+const REDIR_TAIL = /(^|[^A-Za-z0-9_.])(parent|root|enemy|enemynear|p2|p3|p4|target|partner|helper|playerid|p1)\s*(\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?\s*$/i;
 export function splitTop(s) {
   const out = []; let d = 0, q = false, cur = '';
   for (const c of s) {
