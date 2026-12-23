@@ -30,6 +30,7 @@ export class OptionsScreen {
     r.push(num('GAME SPEED', () => D.speed, v => { D.speed = v; }, -9, 9, 1, v => (v > 0 ? '+' : '') + v + '  (' + (60 + 5 * v) + ' FPS)'));
     if (m === 'training') r.push(bool('AUTO LIFE RECOVERY', () => D.autoRecover, v => { D.autoRecover = v; }), bool('INFINITE POWER', () => D.infPower, v => { D.infPower = v; }));
     r.push(num('1 VS TEAM LIFE', () => D.singleVsTeam, v => { D.singleVsTeam = v; }, 50, 300, 10, pct));
+    r.push(num('MAX TEAM SIZE (OVER 4 = EXPERIMENTAL)', () => settings.d.teamMax, v => { settings.d.teamMax = v; }, 4, 8, 1));
     r.push(bool('TEAM LIFE SHARE', () => D.lifeShare, v => { D.lifeShare = v; }));
     r.push(bool('SIMUL: KO ENDS ROUND', () => D.simulLoseOnKO, v => { D.simulLoseOnKO = v; }), bool('TAG: KO ENDS ROUND', () => D.tagLoseOnKO, v => { D.tagLoseOnKO = v; }));
     r.push(num('TURNS RECOVERY BASE', () => D.turnsBase, v => { D.turnsBase = v; }, 0, 100, 5, pct), num('TURNS RECOVERY BONUS', () => D.turnsBonus, v => { D.turnsBonus = v; }, 0, 100, 2.5, pct));

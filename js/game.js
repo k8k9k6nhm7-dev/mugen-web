@@ -1,3 +1,4 @@
+import { tickDust, drawDust } from './dust.js';
 // Game loop, rendering, and input.
 import { Player, T, KEY, EV } from './engine.js';
 import { compile } from './expr.js';
@@ -96,8 +97,8 @@ export class Game {
     });
     this.refreshTeams();
   }
-  // which lifebar layout to use: Simul when a side fights with partners, Turns when a side has a queue, else the normal one
-  lbKind() { const t = this.teams; if (!t) return 'single'; if (t.some(x => x.mode === 'simul' && x.n > 1)) return 'simul'; if (t.some(x => (x.mode === 'turns' || x.mode === 'tag') && x.n > 1)) return 'turns'; return 'single'; }
+  // which lifebar layout a side uses: its own team mode's (Ikemen picks per side, so a solo fighter keeps the normal bar against a Simul team)
+  lbKind(side) { const t = this.teams && this.teams[side]; return t && t.n > 1 ? (t.mode === 'simul' ? 'simul' : t.mode === 'turns' || t.mode === 'tag' ? 'turns' : 'single') : 'single'; }
   // Ikemen system.go: max life = data.life * Options.Life, then the team adjustments (single vs team bonus, team life share)
   applyLifeMax() {
     const O = this.opts, teams = this.teams;
@@ -199,7 +200,7 @@ export class Game {
       for (const h of this.helpers) if (el < (ps.sup ? h.superMoveTime : h.pauseMoveTime)) h.step();   // Helper supermovetime / pausemovetime
       this.dropHelpers();
       if (--ps.t <= 0) this.pause = null;
-      tickFx(this);
+      tickFx(this); tickDust(this);
       this.tickCount++; return;
     }
     const R = this.round;
@@ -219,7 +220,8 @@ export class Game {
       if (b) { if (b.t < 0 || b.t-- > 0) { p.pos[0] = b.who.pos[0] + b.x * b.who.facing; p.pos[1] = b.who.pos[1] + b.y; if (b.face) p.facing = b.who.facing * b.face; } else p.boundTo = null; }
     }
     this.sparks = this.sparks.filter(s => ++s.t < 10);
-    tickFx(this);
+    tickFx(this); tickDust(this);
+    if (this.round) this.round.skipTick();
     for (const p of this.players) { if (p.ctrl && p.moveType === 'I') p.comboCount = 0; if (p.stateNo === 0) p.juggleUsed = 0; }
     if (R) { if (!R.done && R.over()) R.nextRound(); } else if (this.players.some(p => p.life <= 0 && p.stateNo === 5150)) { if (++this.koTimer > 200) this.reset(); } else this.koTimer = 0;
     if (this.stage) this.stageStep();
@@ -278,7 +280,7 @@ export class Game {
     this.stage = null; this.scam = null; this.startPos = null; this.groundY = 200; this.stageHalf = 400; this.camera = { x: 0, y: 0, scale: 1 };
   }
   resetStageView() { if (this.scam) { this.stage.reset(); this.scam.init(); this.camera = { x: this.scam.x, y: this.scam.y, scale: this.scam.scale }; } }
-  startX(i) { return this.startPos ? this.startPos[i].x : (i === 0 ? -60 : 60); }
+  startX(i) { return this.startPos ? this.startPos[i & 1].x : (i === 0 ? -60 : 60); }
   async setLifebar(files, defKey) {
     this.lifebar = await Lifebar.load(files, defKey);
     if (this.round) { this.round.applyCfg(this.lifebar.cfg); this.round.start(); }
@@ -331,8 +333,8 @@ export class Game {
     this.audio.stopFighters();
     this.round = null;
     this.players.forEach((p, i) => {
-      p.life = p.consts('data.life')[0]; p.power = 0; p.pos = [this.startX(i), 0]; p.vel = [0, 0]; p.facing = this.startPos ? this.startPos[i].facing : (i === 0 ? 1 : -1);
-      p.gh = {}; p.nhb = []; p.targets = []; p.stateOwner = null; p.boundTo = null; p.hitPauseTime = 0; p.hist = [];
+      p.life = p.consts('data.life')[0]; p.power = 0; p.pos = [this.startX(i), 0]; p.vel = [0, 0]; p.facing = this.startPos ? this.startPos[i & 1].facing : (i & 1 ? -1 : 1);
+      p.gh = {}; p.nhb = []; p.targets = []; p.stateOwner = null; p.boundTo = null; p.hitPauseTime = 0; p.hist = []; p.dust = null;
       p.enterState(0, { ctrl: true });
     });
     this.resetStageView();
@@ -378,6 +380,22 @@ export class Game {
     }
     return im;
   }
+  // the sprite's shape filled with one colour (the disintegration finisher's flash and char)
+  silhouette(owner, sp, color) {
+    const k = 'sil:' + owner.id + ':' + sp.group + ',' + sp.number + ':' + color;
+    let im = this.imgCache.get(k);
+    if (!im) { const src = this.sprImage(owner, sp); im = document.createElement('canvas'); im.width = src.width; im.height = src.height; const c = im.getContext('2d'); c.drawImage(src, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = color; c.fillRect(0, 0, im.width, im.height); this.imgCache.set(k, im); }
+    return im;
+  }
+  // the shutter (intro skip) or fade (outro skip) over the whole picture
+  drawCover() {
+    const c = this.cover; if (!c) return;
+    const { ctx, cv } = this, k = Math.max(0, Math.min(1, c.t <= c.len ? c.t / c.len : 2 - c.t / c.len));
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#000';
+    if (c.kind === 'fade') { ctx.globalAlpha = k; ctx.fillRect(0, 0, cv.width, cv.height); }
+    else { const h = Math.ceil(cv.height / 2 * k); ctx.fillRect(0, 0, cv.width, h); ctx.fillRect(0, cv.height - h, cv.width, h); }
+    ctx.restore();
+  }
   render(debug) {
     const { ctx, cv } = this;
     const S = cv.width / this.screenW;
@@ -414,7 +432,7 @@ export class Game {
         if (fx && fx.pfx && fx.pfx.some(q => q.inv && q.invb >= 1)) op = op === 'lighter' ? 'difference' : op === 'difference' ? 'lighter' : op;
         ctx.globalCompositeOperation = op; ctx.globalAlpha = tr.alpha;
       }
-      ctx.drawImage(this.sprImage(palOwner, sp, fx && fx.pfx), -sp.ox + f.x, -sp.oy + f.y); ctx.restore();
+      ctx.drawImage(fx && fx.tint ? this.silhouette(palOwner, sp, fx.tint) : this.sprImage(palOwner, sp, fx && fx.pfx), -sp.ox + f.x, -sp.oy + f.y); ctx.restore();
       return f;
     };
     // stage shadow: the sprite flattened and mirrored on the ground, tinted with the stage's shadow colour
@@ -438,20 +456,23 @@ export class Game {
       const p = gh.p, ao = this.sprOwner(p), k = gh.t / (gh.dead ? 50 : 20), al = Math.max(1, Math.round(256 * (1 - k)));
       drawFrame(ao, { frame: () => p.curFrame() }, p.pos, p.facing, [ao.consts('size.xscale')[0], ao.consts('size.yscale')[0]], ao, 0, { tr: blendOf('add', al, 256 - al), pfx: [] });
     }
-    for (const p of chars) { if (!p.isHelper) shadow(p.pos, p); }
+    for (const p of chars) { if (!p.isHelper && !(p.dust && p.dust.parts)) shadow(p.pos, p); }
     for (const p of chars) {
       if (p.assert && p.assert.has('invisible')) continue;
       const jit = p.hitPauseTime > 0 && p.moveType === 'H' ? (this.tickCount % 2 ? 1 : -1) : 0;
       const ao = this.sprOwner(p);   // ChangeAnim2: the thrower's animation, drawn with the victim's own sprites
       const pfx = this.fxList(p);
       const a = p.aimg;
-      if (a && a.hist.length) {   // oldest first so nearer images paint over farther ones
+      if (a && a.hist.length && !p.dust) {   // oldest first so nearer images paint over farther ones
         const n = Math.max(1, Math.floor(a.length / a.framegap)), tr = a.trans ? blendOf(a.trans.kind, a.trans.s, a.trans.d) : null;
         for (let k = n - 1; k >= 0; k--) { const idx = a.hist.length - 1 - (k + 1) * a.framegap + 1; const im = a.hist[idx]; if (!im) continue;
           drawFrame(im.ao, { frame: () => im.f }, im.pos, im.facing, [im.ao.consts('size.xscale')[0], im.ao.consts('size.yscale')[0]], im.ao, 0, { tr, pfx: [this.aimgFx(a, k), ...pfx] }); }
       }
       const fx = (p.transNow || p.angDraw || pfx.length) ? { tr: p.transNow ? blendOf(p.transNow.kind, p.transNow.s, p.transNow.d) : null, rot: p.angDraw && p.rot ? p.rot : null, ang: p.angDraw, pfx } : null;
-      const f = drawFrame(ao, { frame: () => p.curFrame() }, p.drawOff ? [p.pos[0] + p.drawOff[0] * p.facing, p.pos[1] + p.drawOff[1]] : p.pos, p.facing, [ao.consts('size.xscale')[0], ao.consts('size.yscale')[0]], ao, jit, fx);
+      const body = (tint, alpha) => drawFrame(ao, { frame: () => p.curFrame() }, p.drawOff ? [p.pos[0] + p.drawOff[0] * p.facing, p.pos[1] + p.drawOff[1]] : p.pos, p.facing, [ao.consts('size.xscale')[0], ao.consts('size.yscale')[0]], ao, jit,
+        tint ? { tr: { op: 'source-over', alpha }, tint, rot: fx && fx.rot, ang: fx && fx.ang } : fx);
+      if (p.dust) { drawDust(this, ctx, p, body); continue; }
+      const f = body();
       if (debug && f) {
         ctx.save(); ctx.translate(p.pos[0], p.pos[1]); ctx.scale(p.facing, 1); ctx.lineWidth = 0.5;
         const draw = (bx, col) => { ctx.strokeStyle = col; for (const [x1, y1, x2, y2] of bx) ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); };

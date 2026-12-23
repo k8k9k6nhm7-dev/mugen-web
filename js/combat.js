@@ -1,3 +1,4 @@
+import { disintegrate } from './dust.js';
 // Hit detection and HitDef resolution.
 import { attrMatch } from './engine.js';
 import { spawnSpark } from './fx.js';
@@ -170,6 +171,7 @@ export function applyHit(game, a, d, h, src, proj) {
   }
   if (!guarded) releaseHeld(game, d);
   const ko = d.life <= 0;
+  if (ko && !guarded && h.disintegrate) disintegrate(d);
   const gh = d.gh = {
     fallShake: h.fallShake ? { ...h.fallShake } : null,
     damage: dmg, animtype: ['light', 'medium', 'hard', 'back', 'up', 'diagup'].indexOf(h.animType.toLowerCase()), groundtype: h.groundType, airtype: h.airType, guarded: guarded ? 1 : 0, attr: h.attr.types[0],

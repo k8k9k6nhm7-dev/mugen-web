@@ -5,7 +5,7 @@
 export const RC = {
   startWait: 30, ctrlTime: 30, slowTime: 60, slowFade: 45, slowSpeed: 0.25,
   overHit: 10, overWait: 45, overWin: 45, overTime: 210, forceWin: 900,
-  timeSec: 99, matchWins: 2, maxDraws: 1,
+  timeSec: 99, matchWins: 2, maxDraws: 1, shutterTime: 15,
 };
 
 export class Round {
@@ -13,6 +13,7 @@ export class Round {
     this.g = game; this.cfg = { ...RC };
     this.winTypes = [[], []];
     this.wins = [0, 0]; this.draws = 0; this.roundNo = 1; this.matchNo = 1; this.lastMatchWinner = -1;
+    game.cover = null; game.skipPress = false;
     this.start();
   }
   applyCfg(c) { Object.assign(this.cfg, c); }
@@ -24,6 +25,7 @@ export class Round {
   newMatch() {
     this.wins = [0, 0]; this.draws = 0; this.roundNo = 1; this.matchNo++; this.winTypes = [[], []];
     this.g.resetTeams();
+    this.g.cover = null;
     this.start();
   }
   start() {
@@ -34,7 +36,7 @@ export class Round {
     this.maxTime = g.opts ? g.opts.time : this.cfg.timeSec;      // seconds; negative = no time limit
     this.curTime = this.maxTime * 60;
     this.finish = null;            // null | 'KO' | 'DKO' | 'TO' | 'TODraw'
-    this.winTeam = -1; this.winType = ['normal', 'normal'];
+    this.winTeam = -1; this.winType = ['normal', 'normal']; this.outroSkipped = false;
     this.effLoss = [false, false];
     this.winPoseTime = this.cfg.overWin; this.winWait = this.cfg.forceWin;
     this.slowTime = this.cfg.slowTime; this.counted = false; this.fightShown = 0;
@@ -47,8 +49,8 @@ export class Round {
       if (g.teams && !g.players.includes(p)) { p.pos = [-1000, 0]; p.keepLife = p.keepLife || null; p.tagInv = 0; }
       const sd = g.teams ? p.side : i, sl = g.teams ? p.slot : 0;
       p.life = p.keepLife || p.consts('data.life')[0]; p.keepLife = null; p.power = 0; p.redLife = p.life; p.koT = 0; p.tagInv = 0;
-      p.pos = [g.startX(sd) - (sd === 0 ? 1 : -1) * 34 * sl, 0]; p.vel = [0, 0]; p.facing = g.startPos ? g.startPos[sd].facing : (sd === 0 ? 1 : -1);
-      p.gh = {}; p.nhb = []; p.targets = []; p.stateOwner = null; p.boundTo = null; p.hitPauseTime = 0; p.hist = [];
+      p.pos = [this.startPosX(sd, sl), 0]; p.vel = [0, 0]; p.facing = g.startPos ? g.startPos[sd].facing : (sd === 0 ? 1 : -1);
+      p.gh = {}; p.nhb = []; p.targets = []; p.stateOwner = null; p.boundTo = null; p.hitPauseTime = 0; p.hist = []; p.dust = null;
       p.vars.fill(0); p.fvars.fill(0); p.comboCount = 0; p.juggleUsed = 0; p.overAlive = false; p.assert = new Set(); p.assertPrev = new Set();
       p.setState5900();
     });
@@ -88,6 +90,49 @@ export class Round {
       return s;
     }
     return 1;
+  }
+
+  // ---- skipping (Ikemen system.go runIntroSkip / winskipped): a press of a, b, c, x, y or z
+  // Intros: only while a fighter is doing one (AssertSpecial Intro) and before the round call; a shutter closes, everyone is put
+  // back at the starting spot in state 0, and the round call follows. Outro: once the KO moment is over, fade to the next round.
+  // AssertSpecial RoundNotSkip blocks both.
+  skipTick() {
+    const g = this.g, C = this.cfg, press = g.skipPress; g.skipPress = false;
+    const c = g.cover;
+    if (c) {
+      if (++c.t === c.len && c.act) { const act = c.act; c.act = null; act(); }
+      if (c.t >= c.len * 2 || this.done) g.cover = null;
+      return;
+    }
+    if (!press || this.done || g.chars().some(p => p.assert.has('roundnotskip'))) return;
+    const len = Math.max(1, C.shutterTime);
+    if (this.intro > C.ctrlTime && this.players.some(p => p.assert.has('intro'))) g.cover = { t: 0, len, kind: 'shutter', act: () => this.skipIntro() };
+    else if (this.finish !== null && this.intro < -C.overWait && !this.outroSkipped) {
+      this.outroSkipped = true;
+      g.cover = { t: 0, len, kind: 'fade', act: () => this.skipOutro() };
+    }
+  }
+  skipIntro() {
+    const g = this.g, C = this.cfg; if (this.intro <= C.ctrlTime) return;
+    this.intro = C.ctrlTime;
+    g.audio.stopFighters(); g.helpers = []; g.explods = []; g.projectiles = []; g.pause = null; g.shake = null; g.sparks = []; g.fx = [];
+    g.envColor = null; g.allPalFX = null; g.bgPalFX = null;
+    g.resetStageView(); if (!g.stage) g.camera.x = 0;
+    for (const p of this.players) {
+      const sd = g.teams ? p.side : g.players.indexOf(p), sl = g.teams ? p.slot : 0;
+      p.pos = [this.startPosX(sd, sl), 0]; p.vel = [0, 0]; p.facing = g.startPos ? g.startPos[sd].facing : (sd === 0 ? 1 : -1);
+      p.gh = {}; p.nhb = []; p.targets = []; p.stateOwner = null; p.boundTo = null; p.hitPauseTime = 0; p.hist = []; p.palfx = null; p.aimg = null;
+      p.enterState(0, { ctrl: false });
+    }
+  }
+  skipOutro() {
+    if (!this.counted) { if (this.effLoss[0] === false && this.effLoss[1] === false) this.draws++; this.counted = true; }
+    this.g.audio.stopFighters();
+    this.nextRound();
+  }
+  startPosX(sd, sl) {
+    const g = this.g, gap = g.teams && g.teams[sd].n > 4 ? 102 / (g.teams[sd].n - 1) : 34;   // big teams stand closer so all start on screen
+    return g.startX(sd) - (sd === 0 ? 1 : -1) * gap * sl;
   }
 
   // ---- per-tick update (runs before the characters' states, as in Ikemen)

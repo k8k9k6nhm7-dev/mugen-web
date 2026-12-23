@@ -2,6 +2,7 @@
 // Ikemen GO (external/script/start.lua: f_cellMovement, f_drawCursor, f_updateDrawList, f_selectScreen).
 import { spriteToImageData, parseAct } from './sff.js';
 import { nums } from './motif.js';
+import { settings } from './settings.js';
 import { faceShot } from './lifebar.js';
 import { OptionsScreen } from './options.js';
 
@@ -44,7 +45,7 @@ export class FrontEnd {
     const T = motif.title, S = motif.select;
     this.menu = {
       pos: nums(T.get('menu.pos')), font: nums(T.get('menu.item.font')), act: nums(T.get('menu.item.active.font')), spacing: nums(T.get('menu.item.spacing')),
-      box: nums(T.get('menu.boxcursor.coords')), boxOn: T.get('menu.boxcursor.visible') !== '0',
+      box: nums(T.get('menu.boxcursor.coords')), visible: parseInt(T.get('menu.window.visibleitems') || '0', 10), top: 0, boxOn: T.get('menu.boxcursor.visible') !== '0',
       move: nums(T.get('cursor.move.snd')), done: nums(T.get('cursor.done.snd')), cancel: nums(T.get('cancel.snd')),
     };
     this.items = MODES.map(m => ({ ...m, label: (T.get('menu.itemname.' + m.key) || m.label).replace(/^"|"$/g, '') }));
@@ -70,7 +71,6 @@ export class FrontEnd {
     };
     this.matchNo = 0;
     this.TM_ITEMS = [{ key: 'single', label: 'Single' }, { key: 'simul', label: 'Simul' }, { key: 'turns', label: 'Turns' }, { key: 'tag', label: 'Tag' }];
-    this.TM_MAX = 4;
     this.S = {
       rows: parseInt(S.get('rows') || '2', 10), cols: parseInt(S.get('columns') || '5', 10), wrap: S.get('wrapping') !== '0', pos: n('pos', [0, 0]),
       empty: S.get('showemptyboxes') !== '0', moveEmpty: S.get('moveoveremptyboxes') !== '0', size: n('cell.size', [29, 29]), spacing: (v => [v[0], v[1] ?? v[0]])(n('cell.spacing', [2, 2])),
@@ -338,6 +338,7 @@ export class FrontEnd {
     }
     if (this.esc) { this.esc = false; this.back(); }
   }
+  get TM_MAX() { return Math.max(4, Math.min(8, settings.d.teamMax || 4)); }   // over 4 is the experimental setting
   tmMove(i, d) { const t = this.tm[i], n = this.TM_ITEMS.length; let k = t.item + d; if (k < 0) k = this.S.tmWrap ? n - 1 : 0; if (k >= n) k = this.S.tmWrap ? 0 : n - 1; if (k !== t.item) { t.item = k; this.snd(this.S.tm[i].mv); } }
   tmVal(i, d) { const t = this.tm[i]; if (!t.item) return; const v = Math.max(2, Math.min(this.TM_MAX, t.val[t.item] + d)); if (v !== t.val[t.item]) { t.val[t.item] = v; this.snd(this.S.tm[i].vsnd); } }
   tmDone(i) {
@@ -400,8 +401,13 @@ export class FrontEnd {
     if (this.state === 'options') { this.opt.tap(x, y); return; }
     if (this.state === 'title') {
       const mn = this.menu;
-      for (let i = 0; i < this.items.length; i++) {
-        const ty = mn.pos[1] + i * mn.spacing[1], bx = mn.box;
+      const n = this.items.length, shown = mn.visible > 0 ? Math.min(mn.visible, n) : n;
+      // tapping just above or below the window scrolls to the hidden entries
+      const step = Math.abs(mn.spacing[1]) || 20, last = mn.pos[1] + (shown - 1) * step;
+      if (mn.top + shown < n && y > last + (mn.box[3] || 3) && y < last + step * 2) { this.sel = mn.top + shown; this.snd(mn.move); return; }
+      if (mn.top > 0 && y < mn.pos[1] + (mn.box[1] || -18) && y > mn.pos[1] - step * 2) { this.sel = mn.top - 1; this.snd(mn.move); return; }
+      for (let i = mn.top; i < mn.top + shown; i++) {
+        const ty = mn.pos[1] + (i - mn.top) * mn.spacing[1], bx = mn.box;
         if (Math.abs(x - mn.pos[0]) <= (bx[2] || 150) && y >= ty + (bx[1] || -18) && y <= ty + (bx[3] || 3)) { if (this.sel === i) this.pick(i); else { this.sel = i; this.snd(mn.move); } return; }
       }
       return;
@@ -430,8 +436,15 @@ export class FrontEnd {
   drawTitle(ctx) {
     const m = this.m, mn = this.menu;
     m.drawBG(ctx, m.titleBG, 0);
-    for (let i = 0; i < this.items.length; i++) {
-      const y = mn.pos[1] + i * mn.spacing[1], act = i === this.sel;
+    const n = this.items.length, shown = mn.visible > 0 ? Math.min(mn.visible, n) : n;
+    if (this.sel < mn.top) mn.top = this.sel; else if (this.sel >= mn.top + shown) mn.top = this.sel - shown + 1;
+    mn.top = Math.max(0, Math.min(n - shown, mn.top));
+    // small arrows when there is more above or below
+    const arrow = (y, d) => { const h = m.H / 80; ctx.save(); ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.moveTo(mn.pos[0] - h, y); ctx.lineTo(mn.pos[0] + h, y); ctx.lineTo(mn.pos[0], y + d * h); ctx.closePath(); ctx.stroke(); ctx.fill(); ctx.restore(); };
+    if (mn.top > 0) arrow(mn.pos[1] - mn.spacing[1] * 0.85, -1);
+    if (mn.top + shown < n) arrow(mn.pos[1] + (shown - 1) * mn.spacing[1] + mn.spacing[1] * 0.2, 1);
+    for (let i = mn.top; i < mn.top + shown; i++) {
+      const y = mn.pos[1] + (i - mn.top) * mn.spacing[1], act = i === this.sel;
       if (act && mn.boxOn && mn.box.length >= 4) {
         ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.12 + 0.1 * Math.sin(this.t / 6);
         ctx.fillStyle = '#fff'; ctx.fillRect(mn.pos[0] + mn.box[0], y + mn.box[1], mn.box[2] - mn.box[0], mn.box[3] - mn.box[1]); ctx.restore();

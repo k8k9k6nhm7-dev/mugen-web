@@ -154,7 +154,7 @@ export class Lifebar {
     const gi = (k, d) => (R.has(k) ? parseInt(R.get(k), 10) : d);
     this.cfg = {
       matchWins: gi('match.wins', 2), maxDraws: gi('match.maxdrawgames', 1), startWait: gi('start.waittime', 30), ctrlTime: gi('ctrl.time', 30),
-      slowTime: gi('slow.time', 60), overWait: gi('over.waittime', 45), overHit: gi('over.hittime', 10), overWin: gi('over.wintime', 45), overTime: gi('over.time', 210), roundTime: gi('round.time', 0),
+      slowTime: gi('slow.time', 60), overWait: gi('over.waittime', 45), overHit: gi('over.hittime', 10), overWin: gi('over.wintime', 45), overTime: gi('over.time', 210), shutterTime: gi('shutter.time', 15), roundTime: gi('round.time', 0),
       fightTime: gi('fight.time', 15), fightSndTime: gi('fight.sndtime', 15), roundSndTime: gi('round.sndtime', 0), koTime: gi('ko.time', 0), koSndTime: gi('ko.sndtime', 0), winTime: gi('win.time', 60),
     };
     this.rnd = R; this.round = {
@@ -273,20 +273,21 @@ export class Lifebar {
     if (e === undefined) { const id = spriteToImageData(sp, this.g_pal(g, p, sp)); const c = document.createElement('canvas'); c.width = id.width; c.height = id.height; c.getContext('2d').putImageData(id, 0, 0); e = { c, sp }; this.cache.set(key + face.spr, e); }
     ctx.save(); ctx.translate(x + face.off[0], y + face.off[1]); ctx.scale(face.facing * sc[0] * (p.c.ls || 1), sc[1] * (p.c.ls || 1)); ctx.drawImage(e.c, -sp.ox, -sp.oy); ctx.restore();
   }
-  // fighters beyond the screenpack's four bars (a 3rd or 4th member per side): a plain bar under the main ones
+  // fighters beyond the screenpack's four bars (3rd member and up): a thin bar with the name beside it, so even 8 a side stay small
   drawExtra(ctx, p, v, W) {
-    const w = 96, x = p.side === 0 ? 8 : W - 8 - w, y = 68 + (p.slot - 2) * 12;
-    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(x - 1, y - 1, w + 2, 7);
-    ctx.fillStyle = p.side === 0 ? '#e6c317' : '#e6c317'; const fw = Math.round(w * v); ctx.fillRect(p.side === 0 ? x : x + w - fw, y, fw, 5);
-    ctx.font = '6px sans-serif'; ctx.fillStyle = '#fff'; ctx.textAlign = p.side === 0 ? 'left' : 'right'; ctx.fillText(p.c.name, p.side === 0 ? x : x + w, y + 12); ctx.textAlign = 'left';
+    const w = 54, left = p.side === 0, x = left ? 8 : W - 8 - w, y = 70 + (p.slot - 2) * 7;
+    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(x - 0.5, y - 0.5, w + 1, 4);
+    ctx.fillStyle = '#e6c317'; const fw = Math.round(w * v); ctx.fillRect(left ? x : x + w - fw, y, fw, 3);
+    ctx.font = '5px sans-serif'; ctx.textAlign = left ? 'left' : 'right'; ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(0,0,0,.8)';
+    const tx = left ? x + w + 3 : x - 3; ctx.strokeText(p.c.name, tx, y + 3.5); ctx.fillStyle = '#fff'; ctx.fillText(p.c.name, tx, y + 3.5); ctx.textAlign = 'left';
   }
   draw(ctx, g) {
     const R = g.round, ps = g.players; if (ps.length < 2) return;
-    const K = this.kinds[g.lbKind ? g.lbKind() : 'single'], fs = this.fontScale, W = 320;
+    const kinds = [0, 1].map(s => this.kinds[g.lbKind ? g.lbKind(s) : 'single']), fs = this.fontScale, W = 320;
     ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     for (let layer = 0; layer <= 2; layer++) {
       ps.forEach((p, idx) => {
-        const i = g.teams ? p.pn : idx, lb = K.life[i];
+        const i = g.teams ? p.pn : idx, K = kinds[i & 1], lb = K.life[i];
         if (!lb || !lb.has) { if (layer === 2) this.drawExtra(ctx, p, this.top[i] ?? 0, W); return; }
         const v = this.top[i];
         for (const k of ['bg0', 'bg1', 'bg2']) if (lb[k] && lb[k].layer === layer) this.drawElem(ctx, lb[k], lb.pos[0], lb.pos[1]);
@@ -314,16 +315,16 @@ export class Lifebar {
       });
       // Turns: the faces of the team-mates still waiting (and the defeated ones, crossed out)
       if (g.teams) g.teams.forEach((t, side) => {
-        const fc = K.face[side]; if ((t.mode !== 'turns' && t.mode !== 'tag') || t.n < 2 || !fc || !fc.tm.has) return;
-        const tm = fc.tm; let q = 0;
+        const fc = kinds[side].face[side]; if ((t.mode !== 'turns' && t.mode !== 'tag') || t.n < 2 || !fc || !fc.tm.has) return;
+        const tm = fc.tm, squeeze = Math.min(1, 3 / (t.n - 1)); let q = 0;   // more than 3 waiting: pack them closer
         t.members.forEach((m, j) => {
           if (j === Math.min(t.idx, t.n - 1) && t.idx < t.n) return;   // the one fighting
-          const x = tm.pos[0] + tm.sp[0] * q, y = tm.pos[1] + tm.sp[1] * q; q++;
+          const x = tm.pos[0] + tm.sp[0] * q * squeeze, y = tm.pos[1] + tm.sp[1] * q * squeeze; q++;
           if (tm.bg && tm.bg.layer === layer) this.drawElem(ctx, tm.bg, x, y);
           if (tm.face && tm.face.layer === layer) this.drawFace(ctx, g, m, tm.face, x, y);
           if ((m.out || (t.mode === 'tag' && m.life <= 0)) && tm.ko && tm.ko.layer === layer) this.drawElem(ctx, tm.ko, x, y);
           if (t.mode === 'tag' && layer === 2 && m.life > 0) {   // Tag: how much life each waiting member has
-            const w = 14, mx = m.consts('data.life')[0], bx = x + (tm.face ? tm.face.off[0] : 0) - w / 2, by = y + (tm.face ? tm.face.off[1] : 0) + 9;
+            const w = Math.max(6, Math.min(14, (Math.abs(tm.sp[0]) * squeeze || 15) - 1)), mx = m.consts('data.life')[0], bx = x + (tm.face ? tm.face.off[0] : 0) - w / 2, by = y + (tm.face ? tm.face.off[1] : 0) + 9;
             ctx.fillStyle = 'rgba(0,0,0,.7)'; ctx.fillRect(bx - 0.5, by - 0.5, w + 1, 3); ctx.fillStyle = '#e6c317'; ctx.fillRect(bx, by, w * Math.max(0, m.life) / mx, 2);
           }
         });

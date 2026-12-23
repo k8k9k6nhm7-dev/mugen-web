@@ -25,6 +25,7 @@ export const DEFAULTS = () => ({
   training: { ...base(), time: -1, dummy: 'stand', autoRecover: true, infPower: true },
   watch: { ...base(), level2: 4 },
   volume: 60,
+  teamMax: 4,          // largest Simul / Turns / Tag team; above 4 is experimental
   res: 0,              // render scale over the 320x240 base: 0 = auto (match the screen), else 3..8
   pads: null,          // controller buttons: null = DEFAULT_PAD for both players, else [P1 map, P2 map] of action -> button number
   keys: null,          // null = the built-in layouts; otherwise [P1 map, P2 map]
@@ -50,7 +51,7 @@ class Settings {
   }
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.d)); } catch { /* storage full or disabled */ } for (const f of this.listeners) f(this); }
   on(f) { this.listeners.push(f); }
-  reset(mode) { const f = DEFAULTS(); if (mode === 'volume') { this.d.volume = f.volume; this.d.res = f.res; } else if (mode === 'keys') this.d.keys = null; else if (mode === 'pads') this.d.pads = null; else this.d[mode] = f[mode]; this.save(); }
+  reset(mode) { const f = DEFAULTS(); if (mode === 'volume') { this.d.volume = f.volume; this.d.res = f.res; this.d.teamMax = f.teamMax; } else if (mode === 'keys') this.d.keys = null; else if (mode === 'pads') this.d.pads = null; else this.d[mode] = f[mode]; this.save(); }
   pads() { return this.d.pads ? clone(this.d.pads) : [{ ...DEFAULT_PAD }, { ...DEFAULT_PAD }]; }
   setPad(pl, action, btn) {
     const k = this.pads(); for (const a of Object.keys(k[pl])) if (k[pl][a] === btn) k[pl][a] = k[pl][action];   // like keys: taking a button swaps it with the action that had it

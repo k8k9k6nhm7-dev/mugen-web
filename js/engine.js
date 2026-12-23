@@ -1,3 +1,4 @@
+import { disintegrate } from './dust.js';
 // Fight engine core: players, state machine, controllers, triggers, physics.
 import { compile, splitTop, truthy, num } from './expr.js';
 import { activeCommands } from './cns.js';
@@ -474,7 +475,7 @@ const CTRL = {
   nothitby(p, c) { addNhb(p, c, 'not'); }, hitby(p, c) { addNhb(p, c, 'only'); },
   targetstate(p, c) { const st = p.n(c, 'value'); for (const t of p.tgt(c)) { t.stateOwner = p; t.enterState(st, { keepTargets: true }); } },
   targetbind(p, c) { const v = p.vals(c, 'pos') || [0, 0]; p.bind = { x: num(v[0] ?? 0), y: num(v[1] ?? 0), t: p.n(c, 'time', 1) }; for (const t of p.tgt(c)) t.boundTo = { who: p, x: num(v[0] ?? 0), y: num(v[1] ?? 0), t: p.n(c, 'time', 1) }; },
-  targetlifeadd(p, c) { const a = p.n(c, 'value'); for (const t of p.tgt(c)) { t.life = Math.max(t.assert.has('noko') || (p.has(c, 'kill') && !p.n(c, 'kill', 1)) ? 1 : 0, Math.min(t.consts('data.life')[0], t.life + a)); } },
+  targetlifeadd(p, c) { const a = p.n(c, 'value'); for (const t of p.tgt(c)) { const was = t.life; t.life = Math.max(t.assert.has('noko') || (p.has(c, 'kill') && !p.n(c, 'kill', 1)) ? 1 : 0, Math.min(t.consts('data.life')[0], t.life + a)); if (was > 0 && t.life <= 0 && p.n(c, 'mugenweb.disintegrate', 0)) disintegrate(t); } },
   targetfacing(p, c) { const v = p.n(c, 'value'); for (const t of p.tgt(c)) t.facing = v > 0 ? p.facing : -p.facing; },
   targetveladd(p, c) { for (const t of p.tgt(c)) { if (p.has(c, 'x')) t.vel[0] += p.n(c, 'x'); if (p.has(c, 'y')) t.vel[1] += p.n(c, 'y'); } },
   targetvelset(p, c) { for (const t of p.tgt(c)) { if (p.has(c, 'x')) t.vel[0] = p.n(c, 'x'); if (p.has(c, 'y')) t.vel[1] = p.n(c, 'y'); } },
@@ -651,7 +652,7 @@ export function parseHitDef(p, c) {
   h.p1stateno = nn('p1stateno', -1); h.p2stateno = nn('p2stateno', -1);
   h.spark = sparkRef(p, c.params.sparkno, p.consts('data.sparkno')[0]); h.guardSpark = sparkRef(p, c.params['guard.sparkno'], p.consts('data.guard.sparkno')[0]); h.sparkxy = v('sparkxy') || [0, 0];
   h.hitSound = parseSndRef(c.params.hitsound); h.guardSound = parseSndRef(c.params.guardsound); h.hitSndCh = nn('hitsound.channel', p.consts('data.hitsound.channel')[0]); h.guardSndCh = nn('guardsound.channel', p.consts('data.guardsound.channel')[0]);
-  h.airJuggle = nn('air.juggle', 0); h.snap = v('snap'); h.kill = nn('kill', 1); h.guardKill = nn('guard.kill', 1); h.fallYvel = nn('fall.yvelocity', -4.5); h.fallXvel = c.params['fall.xvelocity'] !== undefined ? nn('fall.xvelocity', 0) : null; h.fallRecover = nn('fall.recover', 1); h.fallRecoverTime = nn('fall.recovertime', 4); h.fallDamage = nn('fall.damage', 0); h.fallKill = nn('fall.kill', 1);
+  h.airJuggle = nn('air.juggle', 0); h.snap = v('snap'); h.kill = nn('kill', 1); h.guardKill = nn('guard.kill', 1); h.fallYvel = nn('fall.yvelocity', -4.5); h.fallXvel = c.params['fall.xvelocity'] !== undefined ? nn('fall.xvelocity', 0) : null; h.fallRecover = nn('fall.recover', 1); h.fallRecoverTime = nn('fall.recovertime', 4); h.fallDamage = nn('fall.damage', 0); h.fallKill = nn('fall.kill', 1); h.disintegrate = nn('mugenweb.disintegrate', 0);
   h.guardVel = c.params['guard.velocity'] !== undefined ? nn('guard.velocity', 0) : null; h.slideTime = nn('ground.slidetime', 0); h.guardSlideTime = nn('guard.slidetime', h.guardHitTime); h.airguardVel = v('airguard.velocity'); h.fallCurve = 0;
   h.cornerPush = {}; for (const k of ['ground', 'air', 'down', 'guard', 'airguard']) h.cornerPush[k] = c.params[k + '.cornerpush.veloff'] !== undefined ? nn(k + '.cornerpush.veloff', 0) : null;   // null = the 1.3x default
   h.fallShake = { time: nn('fall.envshake.time', 0), freq: nn('fall.envshake.freq', 60), ampl: nn('fall.envshake.ampl', -4) };

@@ -106,6 +106,7 @@ function syncStageMusic() {
   const want = !(fe && fe.active) && !paused && !document.hidden;
   if (want && b.paused) b.play().catch(() => {}); else if (!want && !b.paused) b.pause();
 }
+let errShown = '', skipHeld = 0;
 function frame(now) {
   acc += Math.min(100, now - last); last = now;
   syncStageMusic();
@@ -136,12 +137,16 @@ function frame(now) {
       const q = game.players[i], on = q.side === 0 || mode === 'cpu' || mode === 'watch' || mode === 'human';
       q.partnerLvl = on ? lvl : 0; ins[i] = on ? cpuInput(game, q, lvl) : 0;
     }
+    // skipping intros and win poses: a fresh press of an attack button on any keyboard half, pad or touch button
+    const held = (input.mask(0, false) | input.mask(0, true) | input.mask(1, true) | (ins[0] && !watch ? ins[0] : 0)) & 0x3f0;
+    if (held & ~skipHeld) game.skipPress = true;
+    skipHeld = held;
     game.tick(ins); acc -= 1000 / 60 / game.speed();
   }
-  game.render($('dbg').checked);
+  game.render($('dbg').checked); game.drawCover();
   if (pauseMenu.open) pauseDraw(game.ctx);
   else if (paused) { game.ctx.save(); game.ctx.setTransform(1, 0, 0, 1, 0, 0); game.ctx.fillStyle = '#fff'; game.ctx.font = 'bold 28px sans-serif'; game.ctx.fillText('PAUSED', 16, 40); game.ctx.restore(); }
-  if (game.logs.length) $('log').textContent = game.logs.slice(-6).join('\n');
+  if (game.logs.length && $('errlog').checked) $('log').textContent = errShown = game.logs.slice(-6).join('\n');
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -160,6 +165,9 @@ applyRes(); let resT = 0;
 addEventListener('resize', () => { clearTimeout(resT); resT = setTimeout(applyRes, 150); });
 document.addEventListener('fullscreenchange', () => setTimeout(applyRes, 200));
 settings.on(applyRes);
+// the engine's warnings under the game can be switched off; load messages still show
+$('errlog').checked = localStorage.getItem('mugenweb.errorlog') !== 'off';
+$('errlog').onchange = e => { try { localStorage.setItem('mugenweb.errorlog', e.target.checked ? 'on' : 'off'); } catch { /* storage blocked */ } if (!e.target.checked && $('log').textContent === errShown) $('log').textContent = ''; };
 $('vol').value = String(settings.d.volume); game.audio.setVolume(settings.d.volume / 100);
 $('vol').oninput = e => { game.audio.setVolume(e.target.value / 100); settings.d.volume = +e.target.value; settings.save(); };
 settings.on(s => { if (+$('vol').value !== s.d.volume) { $('vol').value = String(s.d.volume); game.audio.setVolume(s.d.volume / 100); } });
