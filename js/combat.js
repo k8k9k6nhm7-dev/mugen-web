@@ -128,6 +128,7 @@ export function applyHit(game, a, d, h, src, proj) {
     // Ikemen char.go hitResultCheck: an overridden hit never makes the victim a target, so TargetState / TargetBind can't grab him
     if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = a.targets.filter(t => t !== d); a.hitPauseTime = h.pausetime[0]; } d.hitPauseTime = h.pausetime[1];
     releaseHeld(game, d);
+    d.stateOwner = null; d.boundTo = null;
     d.facing = src.pos[0] >= d.pos[0] ? 1 : -1; d.enterState(ov.stateno, {}); return;
   }
   const guarded = canGuard(d, h);
@@ -159,7 +160,7 @@ export function applyHit(game, a, d, h, src, proj) {
   d.power = Math.min(d.consts('data.power')[0], d.power + Math.floor(h.damage[0] * 0.3));
   if (!proj) a.hitPauseTime = h.pausetime[0]; d.hitPauseTime = h.pausetime[1];
   d.facing = src.pos[0] >= d.pos[0] ? 1 : -1;
-  d.stateOwner = null;
+  d.stateOwner = null; if (!d.isHelper) d.boundTo = null;
   const air = d.stateType === 'A';
   if (!guarded) {
     if (d.moveType === 'H' && d.stateType !== 'L') d.comboCount++; else d.comboCount = 1;

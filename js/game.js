@@ -173,7 +173,7 @@ export class Game {
   }
   sideName(s) { const t = this.teams && this.teams[s]; if (t && t.mode === 'turns') return t.members[Math.min(t.idx, t.n - 1)].c.name; const p = this.players.find(q => q.side === s); return p ? p.c.name : ''; }
   viewHalf() { return this.screenW / 2 / this.camera.scale; }
-  edgeDist(p, front) { const half = this.viewHalf(); const left = this.camera.x - half, right = this.camera.x + half; const toRight = p.facing === 1; const edge = (front === toRight) ? right : left; return Math.abs(edge - p.pos[0]); }
+  edgeDist(p, front) { const half = this.viewHalf(); const left = this.camera.x - half, right = this.camera.x + half; const toRight = p.facing === 1; return (front === toRight) ? right - p.pos[0] : p.pos[0] - left; }   // signed: negative past that edge
   makePlayer(char, side, pal) { return new Player(this, char, side, { pal }); }
   addPlayer(char, x, palSel) { const p = new Player(this, char, this.players.length, { pal: palSel }); p.pos[0] = x; this.players.push(p); return p; }
 
@@ -203,9 +203,11 @@ export class Game {
       this.tickCount++; return;
     }
     const R = this.round;
-    for (const p of this.players) p.step();
+    for (const p of this.players) p.step(true);
     if (R) R.step();
-    for (const h of this.helpers) h.step();
+    for (const h of this.helpers) h.step(true);
+    for (const p of this.players) p.advance();
+    for (const h of this.helpers) h.advance();
     this.dropHelpers();
     for (const p of this.chars()) if (p.aimg) this.recAfterImage(p);
     updateExplods(this);
@@ -214,7 +216,7 @@ export class Game {
     if (!R || R.canHit()) resolveHits(this);
     for (const p of this.chars()) {
       const b = p.boundTo;
-      if (b) { if (b.t-- > 0) { p.pos[0] = b.who.pos[0] + b.x * b.who.facing; p.pos[1] = b.who.pos[1] + b.y; if (b.face) p.facing = b.who.facing * b.face; } else p.boundTo = null; }
+      if (b) { if (b.t < 0 || b.t-- > 0) { p.pos[0] = b.who.pos[0] + b.x * b.who.facing; p.pos[1] = b.who.pos[1] + b.y; if (b.face) p.facing = b.who.facing * b.face; } else p.boundTo = null; }
     }
     this.sparks = this.sparks.filter(s => ++s.t < 10);
     tickFx(this);

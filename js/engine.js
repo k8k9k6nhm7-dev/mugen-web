@@ -223,7 +223,7 @@ export class Player {
     // do this on purpose (helper 90900 in Iron Man and Hawkeye); dropping it into state 0 would draw a second fighter.
     if (!sd && this.isHelper) { this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true; this.hitdef = null; this.physics = 'N'; this.vel = [0, 0]; return; }
     if (!sd) { this.warn('missing state ' + no + ' (was in ' + this.stateNo + (this.stateOwner && this.stateOwner !== this ? ', running ' + this.stateOwner.c.name + "'s states" : '') + (this.gh && this.gh.attackerName ? ', hit by ' + this.gh.attackerName : '') + ')'); if (no !== 0) return this.enterState(0, {}); return; }
-    this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true; this.fresh = true;
+    this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true; this.fresh = true; this.lateChange = true;
     this.hitdef = null; this.moveContact = this.moveHit = this.moveGuarded = false; if (no < 5000 || no >= 6000) { /* keep targets within a state */ }
     // Ikemen keeps targets across state changes (a throw moves on to its next state and still holds its victim); only a
     // fighter who is out of gethit, and not in one of this fighter's states, stops being a target
@@ -246,7 +246,7 @@ export class Player {
     if (P.sprpriority !== undefined) this.sprPriority = num(this.ev(P.sprpriority)(this));
     if (this.moveType !== 'A') this.hitCount = 0;
   }
-  changeState(no, ctrl, anim, self) { if (self) this.stateOwner = null; this.enterState(no, { ctrl, anim }); }
+  changeState(no, ctrl, anim, self) { if (self) { this.stateOwner = null; if (!this.isHelper) this.boundTo = null; } this.enterState(no, { ctrl, anim }); }
 
   triggerPass(c) {
     for (const t of c.triggerAll) if (!truthy(this.safe(t))) return false;
@@ -330,9 +330,13 @@ export class Player {
     else if (this.stateType === 'C' && this.anim.no !== 6 && this.c.anims.has(6)) this.setAnim(6, 0);
     this.facing = -this.facing;
   }
-  step() {
+  // Ikemen order: every fighter and helper runs its states first, then all of them move and animate. A helper reading its
+  // parent (anim element time, position) must see the same values the parent's own controllers saw this tick.
+  step(defer) {
     // AssertSpecial flags last one tick: keep last tick's set for engine checks made before the states run
     this.assertPrev = this.assert; this.assert = new Set();
+    // Ikemen dropTargets: whoever is out of gethit (and not in one of this fighter's states) stops being a target
+    if (this.targets.length) this.targets = this.targets.filter(t => t.moveType === 'H' || t.stateOwner === this);
     if (!this.isHelper && (this.ctrl || (this.g.round && this.g.round.roundState() > 2)) && (this.stateNo === 0 || this.stateNo === 11 || this.stateNo === 20 || (this.stateNo === 52 && this.ev('animtime')(this) === 0))) this.autoTurn();
     if (this.isHelper) { if (this.keyctrl) this.feedKeys(this.root.input); else this.cmdSet = new Set(); } else this.updateCommands();
     if (this.hitPauseTime <= 0) { this.dustGap = (this.dustGap ?? 99) + 1; this.transNow = null; this.angDraw = null; this.drawOff = null; this.screenBound = true; this.moveCam = true; this.pushOn = true; if (this.palfx) { this.palfx.t++; if (this.palfx.time > 0 && --this.palfx.time <= 0) this.palfx = null; } }   // Trans / AngleDraw last one tick
@@ -343,9 +347,8 @@ export class Player {
     this.posFreeze = false; this.widthOv = null;
     this.nhb = this.nhb.filter(n => --n.time > 0);
     this.hitOverrides = this.hitOverrides.filter(n => --n.time > 0);
-    if (this.hitPauseTime <= 0) {
-      if (!this.isHelper || this.helperType === 'player' || this.keyctrl) { this.runState(-3); this.runState(-2); this.runState(-1); }
-    }
+    // (in hit pause too, as in MUGEN: runState skips every controller there that isn't marked ignorehitpause)
+    if (!this.isHelper || this.helperType === 'player' || this.keyctrl) { this.runState(-3); this.runState(-2); this.runState(-1); }
     let guard = 0;
     let first = true;
     for (;;) {
@@ -369,6 +372,11 @@ export class Player {
       if (fr && fr.length && !(inf ? false : this.time >= d.total)) { if (!inf) break; }
       this.changeState(this.stateType === 'C' ? 11 : this.stateType === 'A' ? 51 : 0);
     }
+    this.lateChange = false;
+    if (!defer) this.advance();
+  }
+  advance() {
+    if (this.lateChange) { this.lateChange = false; return; }   // someone else moved it to a new state after it acted: that state starts next tick
     if (this.hitPauseTime <= 0) { this.physicsStep(); this.tickAnim(); }
     if (this.hitPauseTime <= 0) {
       if (!this.fresh) this.time++;
