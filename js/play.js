@@ -5,7 +5,7 @@ import { parseIni, iniGet } from './ini.js';
 import { KEY } from './engine.js';
 import { Motif } from './motif.js';
 import { FrontEnd } from './frontend.js';
-import { brainWanted, brainInput } from './ai.js';
+import { cpuInput } from './ai.js';
 import { createTouchUI } from './touch.js';
 import { settings } from './settings.js';
 
@@ -128,13 +128,13 @@ function frame(now) {
     if ((paused && !stepOnce) || touch.isSheetOpen()) { acc = 0; break; }
     stepOnce = false;
     let m2 = 0;
-    if (watch && p1 && brainWanted(game, p1, lvl)) m = brainInput(game, p1, lvl); else if (watch) m = 0;
-    if (p2 && (cpu || watch)) m2 = brainWanted(game, p2, lvl2) ? brainInput(game, p2, lvl2) : 0;
+    if (watch) m = p1 ? cpuInput(game, p1, lvl) : 0;
+    if (p2 && (cpu || watch)) m2 = cpuInput(game, p2, lvl2);
     else if (p2 && !cpu) { p2.aiGuard = false; if (mode === 'human') m2 = input.mask(1, true); else if (mode === 'block') { m2 = back; } else if (mode === 'cblock') m2 = back | 2; else if (mode === 'jump') m2 = (game.tickCount % 90 < 5) ? 1 : 0; else if (mode === 'crouch') m2 = 2; }
     const ins = [watch ? m : m | touch.macroTick(), m2];
     for (let i = 2; i < game.players.length; i++) {            // partners: the brain drives them (P2's side only when P2 isn't a training dummy)
       const q = game.players[i], on = q.side === 0 || mode === 'cpu' || mode === 'watch' || mode === 'human';
-      q.partnerLvl = on ? lvl : 0; ins[i] = on && brainWanted(game, q, lvl) ? brainInput(game, q, lvl) : 0;
+      q.partnerLvl = on ? lvl : 0; ins[i] = on ? cpuInput(game, q, lvl) : 0;
     }
     game.tick(ins); acc -= 1000 / 60 / game.speed();
   }

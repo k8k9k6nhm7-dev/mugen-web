@@ -13,6 +13,17 @@ import { tickFx, drawFx } from './fx.js';
 // extra input bits (not part of the character's commands): Tag swap forward / back
 export const TAGF = 2048, TAGB = 4096, TAGM = TAGF | TAGB;
 
+// SFF v1 has no palette groups: every sprite carries its own 256 colours. A sprite follows the chosen .act only if its colours are (mostly) the
+// character's main ones (sprite 0,0) at the indices it actually uses; super portraits, full-screen cut-ins and effects keep their own.
+function usesMainPal(c, sp) {
+  if (sp.mainPal !== undefined) return sp.mainPal;
+  const ref = c.sff.sprites.get('0,0') || c.sff.sprites.get('0,1');
+  if (!ref || !ref.pal || !sp.pal || !sp.pix || sp.pal === ref.pal) return (sp.mainPal = true);
+  // body sprites may have been saved with any of the character's own palettes, so compare against each of them
+  const refs = c.mainRefs ||= [ref.pal, ...Object.values(c.palFiles || {}).filter(Boolean).map(parseAct)];
+  const used = new Set(sp.pix); used.delete(0);
+  return (sp.mainPal = !used.size || refs.some(r => { let same = 0; for (const i of used) if (sp.pal[i] === r[i]) same++; return same / used.size >= 0.6; }));
+}
 export class Game {
   constructor(canvas) {
     this.cv = canvas; this.ctx = canvas.getContext('2d');
@@ -332,7 +343,7 @@ export class Game {
     if (p.palRemap && sp && sff.palKeys && sp.palIdx !== undefined && !(p.palSel > 0 && p.c.palFiles[p.palSel])) { const dk = p.palRemap.get(sff.palKeys[sp.palIdx]); const rp = dk && sff.palMap.get(dk); if (rp) return rp; }
     if (p.palSel > 0) {
       // only sprites that use the character's main palette (group 1) are recoloured; effects with their own palette keep it
-      const mainPal = !sp || !sff.palKeys || !sff.palKeys.length || sp.palIdx === undefined || (sff.palKeys[sp.palIdx] || '1,').startsWith('1,');
+      const mainPal = !sp || (!sff.palKeys || !sff.palKeys.length || sp.palIdx === undefined ? usesMainPal(p.c, sp) : (sff.palKeys[sp.palIdx] || '1,').startsWith('1,'));
       if (!mainPal) return null;
       const f = p.c.palFiles[p.palSel];
       if (f) return (p._act ||= {})[p.palSel] ||= parseAct(f);

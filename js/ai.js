@@ -1,3 +1,4 @@
+import { canRecover } from './engine.js';
 // CPU control. Like MUGEN/Ikemen the AI is the character's own code: AILevel > 0 turns on the character's AI states in -1/-3,
 // which pick moves directly. Characters with no AI code (e.g. Kung Fu Man) would just stand there, so for those only
 // we feed inputs from a small fallback brain. Level 1..8 (Ikemen's difficulty range): higher = faster decisions, better blocks.
@@ -40,7 +41,7 @@ export function brainWanted(g, p, lvl) {
   const rs = g.round && g.round.roundState ? g.round.roundState() : 2;
   if (rs !== 2 || !e || w.last === g.tickCount) return false;
   w.last = g.tickCount;
-  const acting = p.moveType === 'A' || p.moveType === 'H' || !p.ctrl || p.stateNo >= 100 || p.stateNo === 20 || p.stateNo === 21 || p.stateNo === 10;
+  const acting = p.moveType === 'A' || p.moveType === 'H' || !p.ctrl || p.stateNo >= 100;   // walking/crouching don't count: the random CPU presses cause those
   if (acting) { w.idle = Math.max(0, w.idle - 4); return false; }
   if (++w.idle > 230 - lvl * 18) { w.idle = 0; w.until = g.tickCount + 150; return true; }
   return false;
@@ -89,6 +90,22 @@ function play(a, st, toward, away) {
 }
 function nearestSpecial(mv, dist) { return mv.specials.length ? mv.specials[Math.floor(Math.random() * mv.specials.length)] : null; }
 
+// Ikemen AiInput.update: every CPU player gets random direction and button presses, on top of whatever its own AI code does.
+// Holding "back" this way is how a CPU character manages to start and keep a guard.
+const JAM_DIRS = [U, U | R, R, D | R, D, D | L, L, U | L];
+export function cpuMash(g, p, level) {
+  const m = p._jam || (p._jam = { dir: 0, t: [0, 0, 0, 0, 0, 0, 0] });
+  if (g.round && g.round.intro > 0) { m.t.fill(0); return 0; }
+  const jam = (i, chance, time) => { if (--m.t[i] <= 0) { if (g.rand(chance) === 0) { m.t[i] = 1 + g.rand(time); return true; } m.t[i] = 0; } return false; };
+  if (jam(0, 15, 60)) m.dir = g.rand(8);
+  const chance = Math.floor((-11.25 * Math.max(1, Math.min(AI_LEVELS, level)) + 165) * 7);
+  let mask = m.t[0] > 0 ? JAM_DIRS[m.dir] : 0;
+  [16, 32, 64, 128, 256, 512].forEach((bit, k) => { jam(k + 1, chance, 30); if (m.t[k + 1] > 0) mask |= bit; });
+  return mask;
+}
+// the inputs for one CPU player this tick
+export const cpuInput = (g, p, level) => (brainWanted(g, p, level) ? brainInput(g, p, level) : cpuMash(g, p, level));
+
 // returns an input mask (raw left/right) for p against its opponent
 export function brainInput(g, p, level) {
   const e = g.enemyOf(p); if (!e) return 0;
@@ -98,6 +115,8 @@ export function brainInput(g, p, level) {
   const lv = Math.max(1, Math.min(AI_LEVELS, level));
   if (g.round && g.round.roundState && g.round.roundState() !== 2) { a.q.length = 0; return 0; }
   if (a.q.length) { const s = a.q[0]; if (--s[1] <= 0) a.q.shift(); return s[0]; }
+  // recover from a fall now and then (Ikemen's CPU triggers multi-button commands like "recovery" on its own)
+  if (p.stateNo === 5050 && canRecover(p) && rnd() < 0.01 * lv) p.cpuPress = (p.c.cmds.find(c => /^recovery/i.test(c.name)) || {}).name;
   if (!p.ctrl) return a.act === 'block' ? away : 0;
   if (--a.t > 0) {
     if (a.act === 'approach') return toward | (a.jump ? U : 0);

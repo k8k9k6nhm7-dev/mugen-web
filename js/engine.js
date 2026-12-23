@@ -20,6 +20,22 @@ const DEFAULT_CONSTS = {
 // ------------------------------------------------------------ triggers
 const p2of = p => p.g.enemyOf(p);
 const axisOf = (v, a) => (a === 'x' ? v[0] : a === 'y' ? v[1] : 0);
+// Ikemen canRecover(): fall.recover set and the fall has lasted fall.recovertime ticks
+export const canRecover = p => { const g = p.gh; return !!(g && g.fall && g.fallRecover !== 0 && (g.fallTime || 0) >= (g.fallRecoverTime ?? 4)); };
+// MUGEN/Ikemen InGuardDist: an enemy (player or helper) that is attacking, or an enemy projectile, is within guard.dist
+function inGuardDist(p) {
+  const g = p.g, near = (x, d) => Math.abs(x - p.pos[0]) <= d;
+  for (const list of [g.players, g.helpers]) for (const q of list) {
+    if (q.side === p.side || q.moveType !== 'A' || q.destroyed) continue;
+    if (near(q.pos[0], q.hitdef && q.hitdef.guardDistX != null ? q.hitdef.guardDistX : (q.consts('size.attack.dist')[0] || 160))) return true;
+  }
+  for (const pr of g.projectiles) {
+    if (pr.dying || pr.root.side === p.side || !pr.h || !pr.h.attr) continue;
+    if (near(pr.pos[0], pr.h.guardDistX != null ? pr.h.guardDistX : (pr.owner.consts('size.proj.attack.dist')[0] || 90))) return true;
+  }
+  return false;
+}
+
 export const T = {
   time: p => p.time, statetime: p => p.time, stateno: p => p.stateNo, prevstateno: p => p.prevStateNo,
   anim: p => p.anim.no, animtime: p => p.animTime(), animexist: (p, n) => (p.c.anims.has(n) ? 1 : 0),
@@ -32,7 +48,7 @@ export const T = {
   gametime: p => p.g.tickCount, roundstate: p => (p.g.round ? p.g.round.roundState() : 2), roundno: p => (p.g.round ? p.g.round.roundNo : 1), matchno: p => (p.g.round ? p.g.round.matchNo : 1), palno: p => (p.root || p).palSel || 1, ailevel: p => (p.root || p).aiLvl(), id: p => p.id, teamside: p => p.side + 1,
   movecontact: p => (p.moveContact ? 1 : 0), movehit: p => (p.moveHit ? 1 : 0), moveguarded: p => (p.moveGuarded ? 1 : 0), movereversed: () => 0,
   hitfall: p => (p.gh.fall ? 1 : 0), fall: p => (p.gh.fall ? 1 : 0), hitover: p => (p.time >= (p.gh.hittime || 0) ? 1 : 0), hitshakeover: p => (p.hitPauseTime > 0 ? 0 : 1), hitpausetime: p => p.hitPauseTime || 0, numtarget: (p, id) => (id === undefined || id < 0 ? p.targets.length : p.targets.filter(t => t.gh && t.gh.id === id).length), numenemy: () => 1,
-  numpartner: p => { const r = p.root || p; return p.g.players.filter(q => q !== r && q.side === r.side && q.life > 0).length; }, canrecover: () => 0, inguarddist: p => { const q = p2of(p); if (!q || q.moveType !== 'A' || !q.hitdef) return 0; return Math.abs(q.pos[0] - p.pos[0]) <= (q.hitdef.guardDistX != null ? q.hitdef.guardDistX : (q.consts('size.attack.dist')[0] || 160)) ? 1 : 0; }, win: p => (p.g.round && p.g.round.finish && p.g.round.win(p) ? 1 : 0), lose: p => (p.g.round && p.g.round.finish && p.g.round.lose(p) ? 1 : 0), hitcount: p => p.hitCount || 0, uniqhitcount: p => p.uniqHitCount || 0, map: (p, k) => { const v = p.maps && p.maps.get(String(k).toLowerCase()); return v === undefined ? 0 : v; }, gethitvar: (p, k) => { const v = p.gh[String(k).toLowerCase()]; return v === undefined ? 0 : (v === true ? 1 : v === false ? 0 : v); },
+  numpartner: p => { const r = p.root || p; return p.g.players.filter(q => q !== r && q.side === r.side && q.life > 0).length; }, canrecover: p => (canRecover(p) ? 1 : 0), inguarddist: p => (inGuardDist(p) ? 1 : 0), win: p => (p.g.round && p.g.round.finish && p.g.round.win(p) ? 1 : 0), lose: p => (p.g.round && p.g.round.finish && p.g.round.lose(p) ? 1 : 0), hitcount: p => p.hitCount || 0, uniqhitcount: p => p.uniqHitCount || 0, map: (p, k) => { const v = p.maps && p.maps.get(String(k).toLowerCase()); return v === undefined ? 0 : v; }, gethitvar: (p, k) => { const v = p.gh[String(k).toLowerCase()]; return v === undefined ? 0 : (v === true ? 1 : v === false ? 0 : v); },
   name: p => p.c.name, displayname: p => p.c.name, authorname: () => '', p2name: p => (p2of(p) ? p2of(p).c.name : ''), tickspersecond: () => 60, p3name: () => '', p4name: () => '',
   p2stateno: p => (p2of(p) ? p2of(p).stateNo : 0), p2life: p => (p2of(p) ? p2of(p).life : 0), p2movetype: p => (p2of(p) ? p2of(p).moveType : 'I'), p2statetype: p => (p2of(p) ? p2of(p).stateType : 'S'),
   'p2dist x': p => { const q = p2of(p); return q ? (q.pos[0] - p.pos[0]) * p.facing : 0; },
@@ -282,6 +298,7 @@ export class Player {
       const cc = this.c._cpuCmds || (this.c._cpuCmds = this.c.cmds.map(x => x.name).filter(n => /^cpu\d*$/i.test(n)));
       if (cc.length >= 8 && this.g.rand(1000) < 40) this.cmdSet.add(cc[this.g.rand(cc.length)]);
     }
+    if (this.cpuPress) { this.cmdSet.add(this.cpuPress); this.cpuPress = null; }
     // key-controlled helpers read this player's buffer: refresh them now so the player's own -1 states
     // (Helper(id), command = "...") see this tick's input, as Ikemen does (commands update before any state runs)
     for (const h of this.g.helpers) if (h.keyctrl && h.root === this) h.feedKeys(this.input);
@@ -306,6 +323,9 @@ export class Player {
     if (!this.isHelper && (this.ctrl || (this.g.round && this.g.round.roundState() > 2)) && (this.stateNo === 0 || this.stateNo === 11 || this.stateNo === 20 || (this.stateNo === 52 && this.ev('animtime')(this) === 0))) this.autoTurn();
     if (this.isHelper) { if (this.keyctrl) this.feedKeys(this.root.input); else this.cmdSet = new Set(); } else this.updateCommands();
     if (this.hitPauseTime <= 0) { this.dustGap = (this.dustGap ?? 99) + 1; this.transNow = null; this.angDraw = null; this.drawOff = null; this.screenBound = true; this.moveCam = true; this.pushOn = true; if (this.palfx) { this.palfx.t++; if (this.palfx.time > 0 && --this.palfx.time <= 0) this.palfx = null; } }   // Trans / AngleDraw last one tick
+    if (this.moveType === 'H' && this.gh && this.gh.fall) this.gh.fallTime = (this.gh.fallTime || 0) + 1;
+    // Ikemen shouldStartGuard(): holding back with an attack within guard distance enters the guard stance (state 120)
+    if (!this.isHelper && this.ctrl && this.hitPauseTime <= 0 && (this.stateNo < 120 || this.stateNo >= 160) && this.stateType !== 'L' && (this.input & (this.facing === 1 ? 4 : 8)) && !this.assertPrev.has('nohardcodedkeys') && inGuardDist(this)) this.changeState(120);
     if (this.hitPauseTime > 0) this.hitPauseTime--;
     this.posFreeze = false; this.widthOv = null;
     this.nhb = this.nhb.filter(n => --n.time > 0);
