@@ -52,11 +52,12 @@ function resolveReversals(game) {
     for (const o of game.chars()) {
       if (o === r || o === (r.root || r) || (o.root || o).side === (r.root || r).side || !o.hitdef || o.hitdef.used || !attrMatch(o.hitdef.attr, rv.spec)) continue;
       if (!boxesOf(o, 1).some(x => rb.some(y => overlap(x, y)))) continue;
-      o.hitdef.used = true; r.moveContact = r.moveHit = 1; r.targets = [o];
+      const hd = o.hitdef;   // changing state below clears it
+      hd.used = true; r.moveContact = r.moveHit = 1; r.targets = [o];
       r.hitPauseTime = rv.p1pause; o.hitPauseTime = rv.p2pause;
       if (rv.p1stateno >= 0) r.enterState(rv.p1stateno, { keepTargets: true });
       if (rv.p2stateno >= 0) { o.stateOwner = r; o.enterState(rv.p2stateno, { keepTargets: true }); }
-      spawnSpark(game, r, o, { spark: parseSparkRef(undefined, r.consts('data.sparkno')[0]), sparkxy: [0, (o.hitdef.sparkxy || [])[1] || 0], damage: [0] }, o, null, false);
+      spawnSpark(game, r, o, { spark: parseSparkRef(undefined, r.consts('data.sparkno')[0]), sparkxy: [0, (hd.sparkxy || [])[1] || 0], damage: [0] }, o, null, false);
     }
   }
 }
@@ -110,7 +111,7 @@ export function applyHit(game, a, d, h, src, proj) {
     const am = (a.attackMul || root.attackMul || [1])[0], cd = d.customDefense || 1;
     const raw = h.damage[0] * a.consts('data.attack')[0] / 100 * am * 100 / (Math.max(1, d.consts('data.defence')[0]) * cd);
     const dmg = raw > 0 ? Math.max(1, Math.round(raw)) : 0;
-    if (d.life - dmg > 0 || !h.kill) {       // a killing blow goes through the armor and is handled as an ordinary hit below
+    if (d.life - dmg > 0 || (!h.kill && !d.assert.has('noko'))) {       // a killing blow goes through the armor and is handled as an ordinary hit below
       if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = a.targets.filter(t => t !== d); a.hitPauseTime = h.pausetime[0]; }
       else (a.projEvents ||= new Map()).set(src.id, { type: 'hit', tick: game.tickCount });
       releaseHeld(game, d);
@@ -151,7 +152,7 @@ export function applyHit(game, a, d, h, src, proj) {
   const rawDmg = (guarded ? h.damage[1] : h.damage[0]) * atkMul * defMul;
   let dmg = Math.round(rawDmg); if (rawDmg > 0 && dmg < 1) dmg = 1;
   if (!guarded) { a.hitCount = (a.hitCount || 0) + 1; a.uniqHitCount = (a.uniqHitCount || 0) + 1; }
-  const kill = guarded ? h.guardKill : h.kill;
+  const kill = (guarded ? h.guardKill : h.kill) && !d.assert.has('noko');   // NoKO: per fighter here (Ikemen makes an old character's NoKO global)
   d.life = Math.max(kill ? 0 : 1, d.life - dmg);
   d.lastHurt = d.g ? d.g.tickCount : 0;
   { const mx = d.consts('data.life')[0]; d.redLife = Math.max(d.life, (d.redLife ?? mx) - Math.round(dmg * 0.5)); }   // half the damage taken can be won back while waiting in Tag
