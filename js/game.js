@@ -222,7 +222,9 @@ export class Game {
     if (R) { if (!R.done && R.over()) R.nextRound(); } else if (this.players.some(p => p.life <= 0 && p.stateNo === 5150)) { if (++this.koTimer > 200) this.reset(); } else this.koTimer = 0;
     if (this.stage) this.stageStep();
     else {
-      for (const p of this.players) if (p.screenBound !== false && !(p.tagInv > 0)) p.pos[0] = Math.max(-this.stageHalf, Math.min(this.stageHalf, p.pos[0]));
+      // as on a stage: a screen-bound fighter can't leave the visible screen (a long launch used to carry both out of view)
+      const half = this.viewHalf() - 20;
+      for (const p of this.players) if (p.screenBound !== false && !(p.tagInv > 0)) p.pos[0] = Math.max(-this.stageHalf, this.camera.x - half, Math.min(this.stageHalf, this.camera.x + half, p.pos[0]));
       const xs = this.players.map(q => q.pos[0]);
       if (xs.length > 1) this.camera.x += (((Math.min(...xs) + Math.max(...xs)) / 2) - this.camera.x) * 0.2; else if (xs.length) this.camera.x = xs[0];
       this.camera.x = Math.max(-this.stageHalf + 160, Math.min(this.stageHalf - 160, this.camera.x));

@@ -95,7 +95,8 @@ export function applyHit(game, a, d, h, src, proj) {
   h.used = true;
   const ov = d.hitOverrides.find(o => attrMatch(h.attr, o.spec));
   if (ov) {
-    if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = [d]; a.hitPauseTime = h.pausetime[0]; } d.hitPauseTime = h.pausetime[1];
+    // Ikemen char.go hitResultCheck: an overridden hit never makes the victim a target, so TargetState / TargetBind can't grab him
+    if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = a.targets.filter(t => t !== d); a.hitPauseTime = h.pausetime[0]; } d.hitPauseTime = h.pausetime[1];
     d.facing = src.pos[0] >= d.pos[0] ? 1 : -1; d.enterState(ov.stateno, {}); return;
   }
   const guarded = canGuard(d, h);
