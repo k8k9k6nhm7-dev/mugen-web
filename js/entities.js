@@ -61,6 +61,7 @@ export function spawnExplod(p, c) {
 }
 export function updateExplods(game) {
   for (const e of game.explods) {
+    if (game.cine && e.owner !== game.cine && e.owner.root !== game.cine) continue;   // frozen with its owner
     e.age++;
     if (e.bindTime !== 0 && e.rel && e.ref && (e.bindTime < 0 || e.age <= e.bindTime)) { e.pos[0] = e.ref.pos[0] + e.off[0] * e.ref.facing; e.pos[1] = e.ref.pos[1] + e.off[1]; }
     else { e.pos[0] += e.vel[0] * e.facing; e.pos[1] += e.vel[1]; e.vel[0] += e.accel[0]; e.vel[1] += e.accel[1]; }

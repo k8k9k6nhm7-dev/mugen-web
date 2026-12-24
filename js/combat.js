@@ -73,7 +73,7 @@ export function resolveHits(game) {
   const hits = [];
   for (const a of game.chars()) {
     const h = a.hitdef;
-    if (!h || h.used || a.hitPauseTime > 0) continue;
+    if (!h || h.used || a.hitPauseTime > 0 || (game.cine && a !== game.cine)) continue;
     if (h.execute >= 0) {   // MUGEN-web extension: this hit goes to one chosen opponent wherever he is, past guard, armour and invincibility
       const d = game.players.find(q => q.id === h.execute && q.side !== a.side && q.life > 0);
       if (d) { d.hitOverrides = []; hits.push({ a, d, h }); continue; }

@@ -31,7 +31,7 @@ export class Game {
     this.cv = canvas; this.ctx = canvas.getContext('2d');
     this.players = []; this.tickCount = 0; this.seed = 12345; this.exprCache = new Map();
     this.screenW = 320; this.screenH = 240; this.groundY = 200; this.camera = { x: 0, y: 0, scale: 1 }; this.stageHalf = 400; this.stage = null; this.scam = null; this.bgm = null;
-    this.logs = []; this.imgCache = new Map(); this.sparks = []; this.fx = []; this.koTimer = 0; this.helpers = []; this.explods = []; this.projectiles = []; this.pause = null; this.shake = null; this.round = null; this.opts = null; this.teams = null; this.ghosts = []; this.tagPrev = [0, 0]; this.lifebar = null; this.audio = new AudioManager();
+    this.logs = []; this.imgCache = new Map(); this.sparks = []; this.fx = []; this.koTimer = 0; this.helpers = []; this.explods = []; this.projectiles = []; this.pause = null; this.shake = null; this.round = null; this.opts = null; this.teams = null; this.ghosts = []; this.tagPrev = [0, 0]; this.zoom = 1; this.focus = [0, -70]; this.cine = null; this.lifebar = null; this.audio = new AudioManager();
   }
   rand(n) { this.seed = (this.seed * 1103515245 + 12345) & 0x7fffffff; return (this.seed >> 8) % n; }
   warn(m) { if (this.logs.length < 200) this.logs.push(m); console.warn(m); }
@@ -178,8 +178,17 @@ export class Game {
   makePlayer(char, side, pal) { return new Player(this, char, side, { pal }); }
   addPlayer(char, x, palSel) { const p = new Player(this, char, this.players.length, { pal: palSel }); p.pos[0] = x; this.players.push(p); return p; }
 
+  // ease the cinematic zoom toward what the fighter asks for, keeping the last focus while it pulls back out
+  cineStep(a) {
+    this.zoom += ((a ? a.cineZoom : 1) - this.zoom) * 0.16; if (!a && this.zoom < 1.005) this.zoom = 1;
+    if (!a) return;
+    const v = a.targets[0], x = v ? (a.pos[0] + v.pos[0]) / 2 : a.pos[0] + 35 * a.facing;
+    this.focus = [x, -70];
+  }
   tick(inputs) {
-    if (this.teams && this.round && !this.round.done) this.tagInputs(inputs);
+    const cine = this.cine = this.players.find(p => p.life > 0 && p.assert.has('mugenweb.cinematic')) || null;
+    const live = (p) => !cine || p === cine || cine.targets.includes(p);
+    if (this.teams && this.round && !this.round.done && !cine) this.tagInputs(inputs);
     this.players.forEach((p, i) => p.setInput((inputs[i] || 0) & ~TAGM));
     if (this.ghosts.length) this.tickGhosts();
     this.tickEnvColor();   // age screen-wide effects before the controllers run, so a "time = 1" effect is still there when drawn
@@ -204,16 +213,17 @@ export class Game {
       this.tickCount++; return;
     }
     const R = this.round;
-    for (const p of this.players) p.step(true);
+    const mine = (h) => !cine || h.root === cine;
+    for (const p of this.players) if (live(p)) p.step(true); else p.updateCommandsOnly();
     if (R) R.step();
-    for (const h of this.helpers) h.step(true);
-    for (const p of this.players) p.advance();
-    for (const h of this.helpers) h.advance();
+    for (const h of this.helpers) if (mine(h)) h.step(true);
+    for (const p of this.players) if (live(p)) p.advance();
+    for (const h of this.helpers) if (mine(h)) h.advance();
     this.dropHelpers();
-    for (const p of this.chars()) if (p.aimg) this.recAfterImage(p);
+    for (const p of this.chars()) if (p.aimg && (p.isHelper ? mine(p) : live(p))) this.recAfterImage(p);
     updateExplods(this);
-    updateProjectiles(this, projectileOnHit(this), projectileCanHit(this));
-    this.pushApart();
+    if (!cine) { updateProjectiles(this, projectileOnHit(this), projectileCanHit(this)); this.pushApart(); }
+    this.cineStep(cine);
     if (!R || R.canHit()) resolveHits(this);
     for (const p of this.chars()) {
       const b = p.boundTo;
@@ -325,7 +335,7 @@ export class Game {
   drawEnvColor(ctx, under) { const e = this.envColor; if (!e || !!e.under !== under) return; ctx.save(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = `rgb(${e.r},${e.g},${e.b})`; ctx.fillRect(0, 0, this.screenW, this.screenH); ctx.restore(); }
   comboStyle() { return this.screenCombo || (this.lifebar && this.lifebar.combo) || null; }
   clearLifebar() { this.lifebar = null; }
-  newMatch() { if (this.round) this.round.newMatch(); else this.round = new Round(this); if (this.lifebar) { this.round.applyCfg(this.lifebar.cfg); this.round.start(); } }
+  newMatch() { this.zoom = 1; this.cine = null; if (this.round) this.round.newMatch(); else this.round = new Round(this); if (this.lifebar) { this.round.applyCfg(this.lifebar.cfg); this.round.start(); } }
   // a destroyed helper takes its looping sounds with it (nothing else could stop them)
   dropHelpers() { this.helpers = this.helpers.filter(h => { if (h.destroyed) this.audio.stopLoops(l => l.owner === h.id); return !h.destroyed; }); }
   speed() { return (this.round ? this.round.speed() : 1) * (this.opts ? this.opts.speedMul : 1); }
@@ -338,7 +348,7 @@ export class Game {
       p.enterState(0, { ctrl: true });
     });
     this.resetStageView();
-    this.helpers = []; this.explods = []; this.projectiles = []; this.pause = null; this.shake = null; this.envColor = null;
+    this.helpers = []; this.explods = []; this.projectiles = []; this.pause = null; this.shake = null; this.envColor = null; this.zoom = 1; this.cine = null;
     this.koTimer = 0; this.sparks = []; this.fx = [];
   }
   pushApart() {
@@ -410,6 +420,15 @@ export class Game {
       ctx.fillStyle = '#d9c9a0'; for (let x = -this.stageHalf; x <= this.stageHalf; x += 40) { const sx = x - cam.x + this.screenW / 2; ctx.fillRect(sx - 0.5, this.groundY, 1, 4); }
     }
     const shake = this.shake ? (this.tickCount % 2 ? 1 : -1) * Math.min(4, this.shake.ampl) * 0.5 : 0;
+    // cinematic zoom: everything but the HUD, about the focus point, never showing past the screen's own edges
+    ctx.save();
+    const Z = this.zoom;
+    if (Z > 1) {
+      const W = this.screenW, H = this.screenH, cx = W / 2, cy = H * 0.55, k = Math.min(1, (Z - 1) / 0.25);
+      const at = (focus, mid, size) => Math.max(mid / Z, Math.min(size - (size - mid) / Z, mid + (focus - mid) * k));
+      const fx = at(cx + (this.focus[0] - cam.x) * cam.scale, cx, W), fy = at(this.groundY + this.focus[1] * cam.scale - cam.y, cy, H);
+      ctx.translate(cx, cy); ctx.scale(Z, Z); ctx.translate(-fx, -fy);
+    }
     if (st) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, this.screenW, this.screenH); ctx.clip(); this.bgFx(ctx, 0, () => st.draw(ctx, 0, cam.x, cam.y, cam.scale, shake)); ctx.restore(); }
     this.drawEnvColor(ctx, true);
     ctx.imageSmoothingEnabled = cam.scale < 0.999;
@@ -495,7 +514,11 @@ export class Game {
     if (st) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, this.screenW, this.screenH); ctx.clip(); this.bgFx(ctx, 1, () => { st.draw(ctx, 1, cam.x, cam.y, cam.scale, shake); st.draw(ctx, 2, cam.x, cam.y, cam.scale, shake); }); ctx.restore(); }
     this.drawEnvColor(ctx, false);
     if (this.pause && this.pause.dark) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(0, 0, this.screenW, this.screenH); }
-    if (shake) ctx.translate(0, -shake);
+    ctx.restore();
+    if (Z > 1) {   // letterbox bars slide in with the zoom
+      const h = Math.min(1, (Z - 1) / 0.3) * this.screenH * 0.1;
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, this.screenW, h); ctx.fillRect(0, this.screenH - h, this.screenW, h);
+    }
     ctx.imageSmoothingEnabled = false;
     // HUD
     const [a, b] = this.players;
