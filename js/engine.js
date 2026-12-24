@@ -157,7 +157,9 @@ export class Player {
   redirect(which, arg) {
     const root = this.root || this;
     switch (which) {
-      case 'p2': case 'enemy': case 'enemynear': return this.g.enemyOf(this);
+      case 'enemy': if (arg !== undefined && arg !== null) return this.g.players.filter(q => q.side !== root.side)[arg] || null;   // enemy(n): the nth opponent
+        return this.g.enemyOf(this);
+      case 'p2': case 'enemynear': return this.g.enemyOf(this);
       case 'root': return root;
       case 'parent': return this.parent || this;
       case 'p1': return root;
@@ -649,7 +651,7 @@ export function parseHitDef(p, c) {
   h.groundHitTime = nn('ground.hittime', 0); h.guardHitTime = nn('guard.hittime', h.groundHitTime); h.airHitTime = nn('air.hittime', 20);
   h.animType = str('animtype') || 'Light'; h.priority = parseInt((c.params.priority || '4').split(',')[0], 10) || 4; h.prioType = ((c.params.priority || '').split(',')[1] || 'Hit').trim(); h.fall = nn('fall', 0);
   h.id = nn('id', 0); h.chainid = nn('chainid', -1); h.nochainid = [nn('nochainid', -1)];
-  h.p1stateno = nn('p1stateno', -1); h.p2stateno = nn('p2stateno', -1);
+  h.execute = nn('mugenweb.execute', -1); h.p1stateno = nn('p1stateno', -1); h.p2stateno = nn('p2stateno', -1);
   h.spark = sparkRef(p, c.params.sparkno, p.consts('data.sparkno')[0]); h.guardSpark = sparkRef(p, c.params['guard.sparkno'], p.consts('data.guard.sparkno')[0]); h.sparkxy = v('sparkxy') || [0, 0];
   h.hitSound = parseSndRef(c.params.hitsound); h.guardSound = parseSndRef(c.params.guardsound); h.hitSndCh = nn('hitsound.channel', p.consts('data.hitsound.channel')[0]); h.guardSndCh = nn('guardsound.channel', p.consts('data.guardsound.channel')[0]);
   h.airJuggle = nn('air.juggle', 0); h.snap = v('snap'); h.kill = nn('kill', 1); h.guardKill = nn('guard.kill', 1); h.fallYvel = nn('fall.yvelocity', -4.5); h.fallXvel = c.params['fall.xvelocity'] !== undefined ? nn('fall.xvelocity', 0) : null; h.fallRecover = nn('fall.recover', 1); h.fallRecoverTime = nn('fall.recovertime', 4); h.fallDamage = nn('fall.damage', 0); h.fallKill = nn('fall.kill', 1); h.disintegrate = nn('mugenweb.disintegrate', 0);
