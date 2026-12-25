@@ -77,7 +77,9 @@ class Parser {
     if (l.t === 'redir' && l.e.t === 'id' && (l.e.name === 'hitdefattr' || l.e.name === 'animelem')) return { t: 'redir', which: l.which, arg: l.arg, e: this.eqRhs(l.e, op) };
     if (l.t === 'id' && l.name === 'animelem') {
       const n = this.bin(8); let cmp = '=', val = null;
-      if (!this.inArgs && this.eat(',')) { const o = this.peek(); if (o.k === 'op' && ['=', '!=', '<', '>', '<=', '>='].includes(o.v)) { cmp = o.v; this.i++; } val = this.bin(8); }
+      const OPS = ['=', '!=', '<', '>', '<=', '>='], isOp = (o) => o && o.k === 'op' && OPS.includes(o.v);
+      // MUGEN also takes "AnimElem = 2 > 0", with the comma left out
+      if (!this.inArgs && (this.eat(',') || isOp(this.peek()))) { const o = this.peek(); if (isOp(o)) { cmp = o.v; this.i++; } val = this.bin(8); }
       return { t: 'animelem', n, cmp, val, neg };
     }
     if (l.t === 'id' && l.name === 'hitdefattr') {
