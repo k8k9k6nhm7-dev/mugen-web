@@ -179,6 +179,7 @@ export class FrontEnd {
   }
   goTitle() { this.state = 'title'; this.t = 0; this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); this.playBgm('title'); }
   goSelect(mode) {
+    this.startArm = [false, false];
     this.sync(); this.mode = mode; this.state = 'select'; this.t = 0; this.m.resetBG(this.m.selectBG);
     const S = this.S;
     this.c = [0, 1].map(i => ({ row: Math.min(S.rows - 1, S.p[i].start[0] || 0), col: Math.min(S.cols - 1, S.p[i].start[1] || 0), done: false, pick: null, picks: [], pal: 1 }));
@@ -319,7 +320,11 @@ export class FrontEnd {
       const e = drive(i);
       if (i === 1 && solo && this.justDone) { this.justDone = false; continue; }
       if (e & 1) this.cell(c, 'U', i); else if (e & 2) this.cell(c, 'D', i); else if (e & 4) this.cell(c, 'L', i); else if (e & 8) this.cell(c, 'R', i);
-      if (e & (BTN & ~15)) this.confirm(i, slots, palFromButtons(e, (m0 | m1) & 1024));
+      // Start doubles as the "colours 7-12" modifier, so on its own it only picks once it is let go with no attack pressed
+      const held = (solo ? m0 | m1 : i ? m1 : m0) & 1024;
+      if (e & (BTN & ~15 & ~1024)) { this.startArm[i] = false; this.confirm(i, slots, palFromButtons(e, held)); }
+      else if (e & 1024) this.startArm[i] = true;
+      else if (this.startArm[i] && !held) { this.startArm[i] = false; this.confirm(i, slots); }
     }
     if (this.esc) { this.esc = false; this.back(); }
   }
