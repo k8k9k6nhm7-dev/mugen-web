@@ -469,8 +469,11 @@ export class Game {
     };
     const shadow = (pos, p) => { if (st && st.shadow.intensity > 0) { if (p) stageShadow(p); return; } const h = Math.max(0, 1 - Math.abs(Math.min(0, pos[1])) / 150); ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(pos[0], 1, 14 * h + 4, 3 * h + 1, 0, 0, 7); ctx.fill(); };
     const allFx = this.allPalFX ? { pfx: [sampleFx(this.allPalFX)] } : null;
-    for (const e of this.explods) if (!e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.ownpal ? e.owner : { ...e.owner, palSel: 0, id: e.owner.id, c: e.owner.c }, 0, allFx);
-    const chars = this.chars().slice().sort((x, y) => (x.sprPriority || 0) - (y.sprPriority || 0));
+    for (const e of this.explods) if (!e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.owner, 0, allFx);
+    // Ikemen: lower sprpriority is drawn first. On a tie, whoever runs earlier ends up on top (CharList.updateRunOrder: attackers, then
+    // roots, then helpers; idle before busy; then lower id), so a cape helper sits behind its owner unless it is given a higher priority.
+    const run = p => { const f = p.assert && p.assert.has('runfirst'), l = p.assert && p.assert.has('runlast'); return f && !l ? 100 : l && !f ? -100 : p.moveType === 'A' ? 5 : (p.isHelper ? 1 : 3) + (p.moveType === 'I' ? 1 : 0); };
+    const chars = this.chars().slice().sort((x, y) => (x.sprPriority || 0) - (y.sprPriority || 0) || run(x) - run(y) || y.id - x.id);
     for (const gh of this.ghosts) {      // a member who just tagged out (or was knocked out) slides away and fades
       const p = gh.p, ao = this.sprOwner(p), k = gh.t / (gh.dead ? 50 : 20), al = Math.max(1, Math.round(256 * (1 - k)));
       drawFrame(ao, { frame: () => p.curFrame() }, p.pos, p.facing, [ao.consts('size.xscale')[0], ao.consts('size.yscale')[0]], ao, 0, { tr: blendOf('add', al, 256 - al), pfx: [] });
@@ -502,7 +505,7 @@ export class Game {
       const f = drawFrame(pr.owner, pr.anim, pr.pos, pr.facing, pr.scale, pr.owner, 0, allFx);
       if (debug && f) { ctx.save(); ctx.translate(pr.pos[0], pr.pos[1]); ctx.scale(pr.facing, 1); ctx.lineWidth = 0.5; ctx.strokeStyle = '#f44'; for (const [x1, y1, x2, y2] of f.clsn1) ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); ctx.restore(); }
     }
-    for (const e of this.explods) if (e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.ownpal ? e.owner : { ...e.owner, palSel: 0, id: e.owner.id, c: e.owner.c }, 0, allFx);
+    for (const e of this.explods) if (e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.owner, 0, allFx);
     drawFx(this, ctx);
     for (const s of this.sparks) {
       const sx = s.x, sy = s.y, r = (s.big ? 16 : 10) * (1 - s.t / 10) + 2;
