@@ -409,6 +409,9 @@ cv.addEventListener('pointerdown', e => {
 async function toggleFullscreen() {
   try {
     if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+    // Safari has no keyboard lock, so real fullscreen always ends on the first Esc: fill the window instead, where Esc stays ours
+    if (document.body.classList.contains('fill')) { setFill(false); return; }
+    if (!(navigator.keyboard && navigator.keyboard.lock) && !touch.enabled()) { setFill(true); return; }
     await document.documentElement.requestFullscreen();
     if (screen.orientation && screen.orientation.lock && touch.enabled()) screen.orientation.lock('landscape').catch(() => {});
     if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => {});
@@ -470,3 +473,20 @@ cv.addEventListener('pointerdown', e => {
   const now = performance.now(); colorTaps = colorTaps.filter(t => now - t < 2000); colorTaps.push(now);
   if (colorTaps.length >= 5) { colorTaps = []; if (!colorBox) toggleColors(); }
 });
+
+// ---- the window-filling stand-in for fullscreen: tap Esc = back / pause as usual, hold Esc for a second = leave
+document.head.appendChild(document.createElement('style')).textContent =
+  'body.fill{background:#000;overflow:hidden}body.fill header,body.fill #log{display:none}body.fill canvas{position:fixed;left:50%;top:50%;margin:0;width:min(100vw,calc(100vh*4/3));transform:translate(-50%,-50%)}';
+let escHold = 0;
+const escDrop = () => { clearTimeout(escHold); escHold = 0; };
+function setFill(on) {
+  escDrop(); document.body.classList.toggle('fill', on);
+  if (!on) return;
+  const tip = document.body.appendChild(document.createElement('div'));
+  tip.textContent = 'Hold Esc to leave full screen';
+  tip.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10001;padding:8px 14px;border-radius:8px;background:rgba(0,0,0,0.75);color:#fff;font:14px sans-serif;pointer-events:none';
+  setTimeout(() => tip.remove(), 2500);
+}
+addEventListener('keydown', e => { if (e.key === 'Escape' && !e.repeat && !escHold && document.body.classList.contains('fill')) { e.preventDefault(); escHold = setTimeout(() => setFill(false), 1000); } }, true);
+addEventListener('keyup', e => { if (e.key === 'Escape') escDrop(); }, true);
+addEventListener('blur', escDrop);
