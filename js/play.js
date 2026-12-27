@@ -6,6 +6,7 @@ import { KEY } from './engine.js';
 import { Motif } from './motif.js';
 import { FrontEnd, validPals } from './frontend.js';
 import { cpuInput } from './ai.js';
+import { dismissAll } from './minion.js';
 import { createTouchUI } from './touch.js';
 import { settings } from './settings.js';
 
@@ -37,6 +38,7 @@ async function addFromFiles(files, slot) {
 const roster = [];
 function addToRoster(ch) { const i = roster.findIndex(r => r.name === ch.name); if (i >= 0) roster[i] = { name: ch.name, ch }; else roster.push({ name: ch.name, ch }); }
 function place(ch, slot, pal) {
+  dismissAll(game); game.roster = [];
   if (game.teams) { game.teams = null; game.players = []; }
   const x = game.startX(slot);
   if (game.players[slot]) { game.players[slot] = null; }
@@ -134,6 +136,7 @@ function frame(now) {
     else if (p2 && !cpu) { p2.aiGuard = false; if (mode === 'human') m2 = input.mask(1, true); else if (mode === 'block') { m2 = back; } else if (mode === 'cblock') m2 = back | 2; else if (mode === 'jump') m2 = (game.tickCount % 90 < 5) ? 1 : 0; else if (mode === 'crouch') m2 = 2; }
     const ins = [watch ? m : m | touch.macroTick(), m2];
     for (let i = 2; i < game.players.length; i++) {            // partners: the brain drives them (P2's side only when P2 isn't a training dummy)
+      if (game.players[i].minion) continue;
       const q = game.players[i], on = q.side === 0 || mode === 'cpu' || mode === 'watch' || mode === 'human';
       q.partnerLvl = on ? lvl : 0; ins[i] = on ? cpuInput(game, q, lvl) : 0;
     }

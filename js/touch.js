@@ -42,14 +42,15 @@ function profile(ch) {
   }
   const mv = buildMoves(ch), seen = new Set(), moves = [];
   for (const m of mv.specials) {
-    if (!all && !ref.has(m.name.toLowerCase())) continue;
+    const summon = m.name === 'mugenweb.summon';   // read by the engine, not by the character's states
+    if (!all && !summon && !ref.has(m.name.toLowerCase())) continue;
     const note = m.seq.map(x => {
       if (x.release && !x.dir && !x.btn) return '';
       const d = ARROW[x.dir & 15] || (x.dir ? '+' : ''), b = LET(x.btn);
       return (x.release ? '~' : '') + (x.hold ? '⏺' : '') + d + b;
     }).filter(Boolean).join(' ');
     if (!note || seen.has(note)) continue; seen.add(note);
-    moves.push({ name: m.name.replace(/[_\-]+/g, ' ').slice(0, 22), note, seq: m.seq });
+    moves[summon ? 'unshift' : 'push']({ name: summon ? 'Summon captive' : m.name.replace(/[_\-]+/g, ' ').slice(0, 22), note: summon ? note + ' (1 bar)' : note, seq: m.seq });
     if (moves.length >= 40) break;
   }
   return (ch._tp = { btn: btn || FACE, chords: [...chords].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]), moves });

@@ -201,6 +201,7 @@ export class Lifebar {
     } else this.endT = 0;
     // life bars: trail follows after a short delay
     g.players.forEach((p, idx) => {
+      if (p.minion) return;
       const i = g.teams ? p.pn : idx, lm = p.consts('data.life')[0], v = Math.max(0, p.life) / lm;
       this.top[i] = v;
       if (v < this.mid[i]) { if (p.moveType === 'H' || p.life <= 0) this.midHold[i] = 24; else if (this.midHold[i] > 0) this.midHold[i]--; else this.mid[i] = Math.max(v, this.mid[i] - 0.006); }
@@ -287,6 +288,7 @@ export class Lifebar {
     ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     for (let layer = 0; layer <= 2; layer++) {
       ps.forEach((p, idx) => {
+        if (p.minion) return;
         const i = g.teams ? p.pn : idx, K = kinds[i & 1], lb = K.life[i];
         if (!lb || !lb.has) { if (layer === 2) this.drawExtra(ctx, p, this.top[i] ?? 0, W); return; }
         const v = this.top[i];

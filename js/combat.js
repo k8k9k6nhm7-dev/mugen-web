@@ -1,3 +1,4 @@
+import { MINION_ATTACK } from './minion.js';
 import { disintegrate } from './dust.js';
 // Hit detection and HitDef resolution.
 import { attrMatch } from './engine.js';
@@ -113,7 +114,7 @@ export function applyHit(game, a, d, h, src, proj) {
   const ov = d.hitOverrides.find(o => attrMatch(h.attr, o.spec));
   if (ov && ov.keepstate) {
     // Ikemen HitOverride keepstate (super armor): the hit lands (damage, pause, spark, sound, power) but the victim keeps his state and velocity
-    const am = (a.attackMul || root.attackMul || [1])[0], cd = d.customDefense || 1;
+    const am = (a.attackMul || root.attackMul || [1])[0] * (root.minion ? MINION_ATTACK : 1), cd = d.customDefense || 1;
     const raw = h.damage[0] * a.consts('data.attack')[0] / 100 * am * 100 / (Math.max(1, d.consts('data.defence')[0]) * cd);
     const dmg = raw > 0 ? Math.max(1, Math.round(raw)) : 0;
     if (d.life - dmg > 0 || (!h.kill && !d.assert.has('noko'))) {       // a killing blow goes through the armor and is handled as an ordinary hit below
@@ -152,7 +153,7 @@ export function applyHit(game, a, d, h, src, proj) {
   }
   if (proj) { (a.projEvents ||= new Map()).set(src.id, { type: guarded ? 'guard' : 'hit', tick: game.tickCount }); }
   else { a.moveContact = 1; a.moveHit = guarded ? 0 : 1; a.moveGuarded = guarded ? 1 : 0; if (!a.targets.includes(d)) a.targets = [...a.targets.filter(t => t.moveType === 'H'), d]; }
-  const am = (a.attackMul || root.attackMul || [1])[0], cd = d.customDefense && (!d.defMulDelay || d.moveType === 'H') ? d.customDefense : 1;   // AttackMulSet / DefenceMulSet
+  const am = (a.attackMul || root.attackMul || [1])[0] * (root.minion ? MINION_ATTACK : 1), cd = d.customDefense && (!d.defMulDelay || d.moveType === 'H') ? d.customDefense : 1;   // AttackMulSet / DefenceMulSet
   const atkMul = a.consts('data.attack')[0] / 100 * am, defMul = 100 / (Math.max(1, d.consts('data.defence')[0]) * cd);
   const rawDmg = (guarded ? h.damage[1] : h.damage[0]) * atkMul * defMul;
   let dmg = Math.round(rawDmg); if (rawDmg > 0 && dmg < 1) dmg = 1;

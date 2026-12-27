@@ -1,4 +1,5 @@
-import { tickDust, drawDust } from './dust.js';
+import { tickDust, drawDust, drawCaptives, drawCaptureSmoke, isCaptured } from './dust.js';
+import { tickMinions, dismissAll, minionInput, tintMinion, drawMinionBars } from './minion.js';
 // Game loop, rendering, and input.
 import { Player, T, KEY, EV } from './engine.js';
 import { compile } from './expr.js';
@@ -79,7 +80,7 @@ export class Game {
       if (!p) continue;
       p.side = s; p.slot = t.mode === 'simul' || t.mode === 'single' ? k : 0; p.pn = 2 * p.slot + s; list.push(p);
     }
-    this.players = list;
+    this.players = list.concat(this.players.filter(p => p.minion));
   }
   resetTeams() { if (!this.teams) return; this.teams.forEach(t => { t.idx = 0; t.members.forEach(m => { m.keepLife = null; }); }); this.refreshTeams(); }
   // after a round: Turns sides send in their next member (survivors keep their life), defeated ones are out
@@ -102,7 +103,7 @@ export class Game {
   // Ikemen system.go: max life = data.life * Options.Life, then the team adjustments (single vs team bonus, team life share)
   applyLifeMax() {
     const O = this.opts, teams = this.teams;
-    const sideMembers = s => teams ? teams[s].members : this.players.filter(p => p.side === s);
+    const sideMembers = s => teams ? teams[s].members : this.players.filter(p => p.side === s && !p.minion);
     for (const s of [0, 1]) {
       const mem = sideMembers(s), mode = teams ? teams[s].mode : 'single', other = teams ? teams[s ^ 1].mode : 'single', otherN = teams ? teams[s ^ 1].n : 1;
       const pct = O ? O.life[s] / 100 : 1;
@@ -128,7 +129,7 @@ export class Game {
     }
   }
   // everyone who still counts for a side this round: Tag keeps its benched members in the fight
-  sideMembers(s) { const t = this.teams && this.teams[s]; return t && t.mode === 'tag' ? t.members : this.players.filter(p => p.side === s); }
+  sideMembers(s) { const t = this.teams && this.teams[s]; return t && t.mode === 'tag' ? t.members : this.players.filter(p => p.side === s && !p.minion); }
   // ---- Tag: one fighter on screen, the others wait. A swap brings the next living member in with a jump while the old one leaves.
   tagInputs(inputs) {
     this.teams.forEach((t, s) => {
@@ -189,7 +190,7 @@ export class Game {
     const cine = this.cine = this.players.find(p => p.life > 0 && p.assert.has('mugenweb.cinematic')) || null;
     const live = (p) => !cine || p === cine || cine.targets.includes(p);
     if (this.teams && this.round && !this.round.done && !cine) this.tagInputs(inputs);
-    this.players.forEach((p, i) => p.setInput((inputs[i] || 0) & ~TAGM));
+    this.players.forEach((p, i) => p.setInput(p.minion ? minionInput(this, p) : (inputs[i] || 0) & ~TAGM));
     if (this.ghosts.length) this.tickGhosts();
     this.tickEnvColor();   // age screen-wide effects before the controllers run, so a "time = 1" effect is still there when drawn
     if (this.opts && this.opts.mode === 'training') this.trainingTick();
@@ -216,6 +217,7 @@ export class Game {
     const mine = (h) => !cine || h.root === cine;
     for (const p of this.players) if (live(p)) p.step(true); else p.updateCommandsOnly();
     if (R) R.step();
+    tickMinions(this);
     for (const h of this.helpers) if (mine(h)) h.step(true);
     for (const p of this.players) if (live(p)) p.advance();
     for (const h of this.helpers) if (mine(h)) h.advance();
@@ -335,11 +337,12 @@ export class Game {
   drawEnvColor(ctx, under) { const e = this.envColor; if (!e || !!e.under !== under) return; ctx.save(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = `rgb(${e.r},${e.g},${e.b})`; ctx.fillRect(0, 0, this.screenW, this.screenH); ctx.restore(); }
   comboStyle() { return this.screenCombo || (this.lifebar && this.lifebar.combo) || null; }
   clearLifebar() { this.lifebar = null; }
-  newMatch() { this.zoom = 1; this.cine = null; if (this.round) this.round.newMatch(); else this.round = new Round(this); if (this.lifebar) { this.round.applyCfg(this.lifebar.cfg); this.round.start(); } }
+  newMatch() { dismissAll(this); this.roster = []; this.zoom = 1; this.cine = null; if (this.round) this.round.newMatch(); else this.round = new Round(this); if (this.lifebar) { this.round.applyCfg(this.lifebar.cfg); this.round.start(); } }
   // a destroyed helper takes its looping sounds with it (nothing else could stop them)
   dropHelpers() { this.helpers = this.helpers.filter(h => { if (h.destroyed) this.audio.stopLoops(l => l.owner === h.id); return !h.destroyed; }); }
   speed() { return (this.round ? this.round.speed() : 1) * (this.opts ? this.opts.speedMul : 1); }
   reset() {
+    dismissAll(this); this.roster = []; this.puffs = [];
     this.audio.stopFighters();
     this.round = null;
     this.players.forEach((p, i) => {
@@ -348,7 +351,7 @@ export class Game {
       p.enterState(0, { ctrl: true });
     });
     this.resetStageView();
-    this.helpers = []; this.explods = []; this.projectiles = []; this.pause = null; this.shake = null; this.envColor = null; this.zoom = 1; this.cine = null;
+    this.helpers = []; this.explods = []; this.projectiles = []; this.captures = []; this.pause = null; this.shake = null; this.envColor = null; this.zoom = 1; this.cine = null;
     this.koTimer = 0; this.sparks = []; this.fx = [];
   }
   pushApart() {
@@ -380,11 +383,12 @@ export class Game {
   }
   sprImage(p, sp, fxs) {
     let pal = this.palette(p, sp);
-    let k = p.id + ':' + sp.group + ',' + sp.number + ':' + p.palSel + (p.palRemapSig ? '/' + p.palRemapSig : '');
+    const green = !!(p.root || p).minion;
+    let k = p.id + ':' + sp.group + ',' + sp.number + ':' + p.palSel + (p.palRemapSig ? '/' + p.palRemapSig : '') + (green ? '|m' : '');
     if (fxs && fxs.length) { for (const e of fxs) { pal = applyPalFx(pal || sp.pal, e); k += '|' + e.sig; } if (this.imgCache.size > 3000) this.imgCache.clear(); }
     let im = this.imgCache.get(k);
     if (!im) {
-      const id = spriteToImageData(sp, pal);
+      const id = spriteToImageData(sp, pal); if (green) tintMinion(id);
       im = document.createElement('canvas'); im.width = id.width; im.height = id.height;
       im.getContext('2d').putImageData(id, 0, 0); this.imgCache.set(k, im);
     }
@@ -474,13 +478,16 @@ export class Game {
     // roots, then helpers; idle before busy; then lower id), so a cape helper sits behind its owner unless it is given a higher priority.
     const run = p => { const f = p.assert && p.assert.has('runfirst'), l = p.assert && p.assert.has('runlast'); return f && !l ? 100 : l && !f ? -100 : p.moveType === 'A' ? 5 : (p.isHelper ? 1 : 3) + (p.moveType === 'I' ? 1 : 0); };
     const chars = this.chars().slice().sort((x, y) => (x.sprPriority || 0) - (y.sprPriority || 0) || run(x) - run(y) || y.id - x.id);
+    drawCaptives(this, ctx);
     for (const gh of this.ghosts) {      // a member who just tagged out (or was knocked out) slides away and fades
+      if (isCaptured(this, gh.p)) continue;
       const p = gh.p, ao = this.sprOwner(p), k = gh.t / (gh.dead ? 50 : 20), al = Math.max(1, Math.round(256 * (1 - k)));
       drawFrame(ao, { frame: () => p.curFrame() }, p.pos, p.facing, [ao.consts('size.xscale')[0], ao.consts('size.yscale')[0]], ao, 0, { tr: blendOf('add', al, 256 - al), pfx: [] });
     }
-    for (const p of chars) { if (!p.isHelper && !(p.dust && p.dust.parts)) shadow(p.pos, p); }
+    for (const p of chars) { if (!p.isHelper && !(p.dust && p.dust.parts) && !isCaptured(this, p)) shadow(p.pos, p); }
     for (const p of chars) {
       if (p.assert && p.assert.has('invisible')) continue;
+      if (isCaptured(this, p)) continue;
       const jit = p.hitPauseTime > 0 && p.moveType === 'H' ? (this.tickCount % 2 ? 1 : -1) : 0;
       const ao = this.sprOwner(p);   // ChangeAnim2: the thrower's animation, drawn with the victim's own sprites
       const pfx = this.fxList(p);
@@ -505,6 +512,8 @@ export class Game {
       const f = drawFrame(pr.owner, pr.anim, pr.pos, pr.facing, pr.scale, pr.owner, 0, allFx);
       if (debug && f) { ctx.save(); ctx.translate(pr.pos[0], pr.pos[1]); ctx.scale(pr.facing, 1); ctx.lineWidth = 0.5; ctx.strokeStyle = '#f44'; for (const [x1, y1, x2, y2] of f.clsn1) ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); ctx.restore(); }
     }
+    drawCaptureSmoke(this, ctx);
+    drawMinionBars(this, ctx);
     for (const e of this.explods) if (e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.owner, 0, allFx);
     drawFx(this, ctx);
     for (const s of this.sparks) {

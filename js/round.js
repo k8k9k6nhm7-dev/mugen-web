@@ -1,3 +1,4 @@
+import { dismissAll } from './minion.js';
 // Round / match flow, modelled on Ikemen GO's stepRoundState / roundEndDecision (src/system.go).
 // All times are in ticks (60 per second). `intro` is Ikemen's sys.intro counter:
 //   > ctrlTime+1 : pre-intro (RoundState 0)      > 0 : intro + "Fight" call (RoundState 1)
@@ -23,6 +24,7 @@ export class Round {
 
   // ---- match / round setup
   newMatch() {
+    dismissAll(this.g); this.g.roster = [];
     this.wins = [0, 0]; this.draws = 0; this.roundNo = 1; this.matchNo++; this.winTypes = [[], []];
     this.g.resetTeams();
     this.g.cover = null;
@@ -30,6 +32,7 @@ export class Round {
   }
   start() {
     const g = this.g;
+    dismissAll(g); g.puffs = [];
     this.done = false;
     this.intro = this.cfg.startWait + this.cfg.ctrlTime + 1;
     g.applyLifeMax();
