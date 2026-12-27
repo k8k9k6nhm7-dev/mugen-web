@@ -4,7 +4,7 @@ import { readZip } from './zip.js';
 import { parseIni, iniGet } from './ini.js';
 import { KEY } from './engine.js';
 import { Motif } from './motif.js';
-import { FrontEnd } from './frontend.js';
+import { FrontEnd, validPals } from './frontend.js';
 import { cpuInput } from './ai.js';
 import { createTouchUI } from './touch.js';
 import { settings } from './settings.js';
@@ -417,3 +417,56 @@ async function toggleFullscreen() {
 $('fs').onclick = toggleFullscreen;
 if (!document.documentElement.requestFullscreen) $('fs').hidden = true;
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock(); });
+
+// ---- hidden colour menu: the ` key, or five quick taps on the round timer. Changes colours mid-match, no select screen needed.
+let colorBox = null, colorWasPaused = false, colorRow = 0, colorTaps = [];
+const colorChars = () => (game.teams ? game.teams.flatMap(t => t.members) : game.players.slice());
+function setColor(p, step) {
+  const v = validPals(p.c), at = v.indexOf(p.palSel || 1);
+  p.palSel = v[(Math.max(0, at) + step + v.length) % v.length];
+  for (const h of game.helpers) if (h.root === p) h.palSel = p.palSel;
+}
+function closeColors() { if (!colorBox) return; colorBox.remove(); colorBox = null; paused = colorWasPaused; input.clearKeys(); }
+function drawColors() {
+  const list = colorChars(); colorRow = Math.min(colorRow, list.length - 1);
+  colorBox.textContent = '';
+  const add = (tag, text, css, parent = colorBox) => { const el = document.createElement(tag); el.textContent = text; el.style.cssText = css; parent.appendChild(el); return el; };
+  const btn = 'font:inherit;min-width:44px;min-height:40px;border:1px solid #667;border-radius:8px;background:#223;color:#fff;cursor:pointer';
+  add('div', 'COLOURS', 'text-align:center;font-weight:bold;letter-spacing:2px;margin-bottom:8px');
+  list.forEach((p, i) => {
+    const row = add('div', '', 'display:flex;align-items:center;gap:8px;margin:6px 0;padding:4px;border-radius:8px;' + (i === colorRow ? 'background:#334' : ''));
+    add('span', 'P' + (p.side + 1) + '  ' + p.c.name, 'flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis', row);
+    const go = d => { colorRow = i; setColor(p, d); drawColors(); };
+    add('button', '\u25C0', btn, row).onclick = () => go(-1);
+    add('span', (p.palSel || 1) + ' / ' + validPals(p.c).length, 'min-width:52px;text-align:center', row);
+    add('button', '\u25B6', btn, row).onclick = () => go(1);
+  });
+  add('button', 'Done', btn + ';display:block;margin:10px auto 0;padding:0 24px').onclick = closeColors;
+}
+function toggleColors() {
+  if (colorBox) { closeColors(); return; }
+  if ((fe && fe.active) || !game.players.length) return;
+  colorWasPaused = paused && !pauseMenu.open; pauseMenu.open = false; paused = true;
+  colorBox = document.createElement('div');
+  colorBox.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10000;width:min(92vw,360px);max-height:90vh;overflow:auto;box-sizing:border-box;padding:14px;border:1px solid #778;border-radius:12px;background:rgba(10,12,22,0.94);color:#fff;font:16px sans-serif;touch-action:manipulation';
+  document.body.appendChild(colorBox); drawColors();
+}
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const hot = e.code === 'Backquote';
+  if (!colorBox) { if (hot && !e.repeat && !/^(input|textarea|select)$/i.test(e.target.tagName || '')) { toggleColors(); e.preventDefault(); e.stopPropagation(); } return; }
+  e.preventDefault(); e.stopPropagation();
+  const k = e.key.toLowerCase(), list = colorChars();
+  if (hot || k === 'escape' || k === 'enter') { closeColors(); return; }
+  if (k === 'arrowup' || k === 'w') colorRow = (colorRow + list.length - 1) % list.length;
+  else if (k === 'arrowdown' || k === 's') colorRow = (colorRow + 1) % list.length;
+  else if (k === 'arrowleft' || k === 'a') setColor(list[colorRow], -1);
+  else if (k === 'arrowright' || k === 'd') setColor(list[colorRow], 1);
+  drawColors();
+}, true);
+cv.addEventListener('pointerdown', e => {
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  if ((fe && fe.active) || x < 0.42 || x > 0.58 || y > 0.14) return;
+  const now = performance.now(); colorTaps = colorTaps.filter(t => now - t < 2000); colorTaps.push(now);
+  if (colorTaps.length >= 5) { colorTaps = []; if (!colorBox) toggleColors(); }
+});
