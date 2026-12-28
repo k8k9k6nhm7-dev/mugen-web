@@ -8,11 +8,13 @@ import { OptionsScreen } from './options.js';
 import { buildLadder, rampLevel, randomPool, rankOf, survivalFoes, bossLadder, bestStreak } from './arcade.js';
 import { pickPerk, perkInfo } from './boss.js';
 import { Storyboard } from './storyboard.js';
+import { clock, bestTime, saveTime } from './timeattack.js';
 
 const MODES = [
   { key: 'arcade', label: 'ARCADE', title: 'ARCADE', both: false, cpu: true, arcade: true },
   { key: 'survival', label: 'SURVIVAL', title: 'SURVIVAL', both: false, cpu: true, arcade: true, survival: true },
   { key: 'bossrush', label: 'BOSS RUSH', title: 'BOSS RUSH', both: false, cpu: true, arcade: true, bossrush: true },
+  { key: 'timeattack', label: 'TIME ATTACK', title: 'TIME ATTACK', both: false, cpu: true, arcade: true, timeattack: true },
   { key: 'versus', label: 'VS MODE', title: 'VERSUS MODE', both: true },
   { key: 'training', label: 'TRAINING', title: 'TRAINING', both: false },
   { key: 'watch', label: 'WATCH', title: 'WATCH MODE', both: false, watch: true },
@@ -127,9 +129,9 @@ export class FrontEnd {
       const survival = !!this.mode.survival, picks = mine.map(p => p.entry);
       const bossrush = !!this.mode.bossrush;
       const ladder = survival ? [survivalFoes(this.getRoster(), picks, foe.n, 0, null)] : (bossrush ? bossLadder : buildLadder)(this.getRoster(), picks, foe.n);
-      this.arc = { survival, bossrush, carry: null, i: 0, ladder, mine, team: this.team.map(t => ({ ...t })), continues: 0, wins: 0, started: performance.now() };
+      this.arc = { survival, bossrush, timeattack: !!this.mode.timeattack, ticks: 0, carry: null, i: 0, ladder, mine, team: this.team.map(t => ({ ...t })), continues: 0, wins: 0, started: performance.now() };
       // arcade opens with the first fighter's own intro, when the character has one
-      if (!survival && !bossrush && this.playStory(mine[0].entry, 'intro', () => { this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus(); })) return;
+      if (!survival && !bossrush && !this.mode.timeattack && this.playStory(mine[0].entry, 'intro', () => { this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus(); })) return;
     }
     this.arcadeMatch();
   }
@@ -154,9 +156,10 @@ export class FrontEnd {
   }
   wake() { if (!this.active) { this.active = true; this.sync(); } }
   // called once the match (and its victory screen) is over
-  arcadeAfter(won, carry = null) {
+  arcadeAfter(won, carry = null, ticks = 0) {
     const a = this.arc; this.wake();
     if (!a) { this.goTitle(); return; }
+    a.ticks += ticks;                                     // lost fights count too: continuing is not free
     if (a.survival && !won) { a.best = bestStreak(a.wins); this.goEnd('gameover'); return; }
     if (!won) { a.carry = null; this.goEnd('continue'); return; }          // a continue starts that fight at full health
     a.wins++; a.i++;
@@ -164,7 +167,8 @@ export class FrontEnd {
     if (a.survival) { a.carry = carry; a.ladder.push(survivalFoes(this.getRoster(), a.mine.map(p => p.entry), a.team[1].n, a.wins, a.ladder[a.i - 1][0])); }
     if (a.i >= a.ladder.length) {
       a.time = Math.round((performance.now() - a.started) / 1000);
-      if (a.bossrush || !this.playStory(a.mine[0].entry, 'ending', () => this.goEnd('ending'))) this.goEnd('ending');
+      if (a.timeattack) { const who = a.mine.map(p => p.entry.name).join(' + '); a.record = saveTime(a.ladder.length, a.ticks, who); }
+      if (a.bossrush || a.timeattack || !this.playStory(a.mine[0].entry, 'ending', () => this.goEnd('ending'))) this.goEnd('ending');
       return;
     }
     this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus();
@@ -208,7 +212,9 @@ export class FrontEnd {
   }
   // continue: back to the select screen for your side only; the opponent you lost to is waiting
   continueArcade() {
-    const a = this.arc; a.continues++; a.again = true;
+    const a = this.arc; a.continues++;
+    if (a.timeattack) { this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus(); return; }   // Ikemen's quick continue
+    a.again = true;
     this.goSelect(this.mode);
     this.tm.forEach((x, i) => { x.done = true; }); this.team = a.team.map(t => ({ ...t }));
   }
@@ -241,8 +247,12 @@ export class FrontEnd {
       const lead = a.mine[0], im = this.portrait(lead.entry, 1, lead.pal) || this.portrait(lead.entry, 0, lead.pal) || this.faceShot(lead.entry);
       if (im) { const s = Math.min(200 * k / im.width, 190 * k / im.height); ctx.drawImage(im, mid - im.width * s / 2, 100 * k, im.width * s, im.height * s); }
       say(font, a.mine.map(p => p.entry.name).join(' + '), 325, 0.8);
-      say(font, a && a.bossrush ? 'BOSS RUSH CLEARED' : 'ARCADE CLEARED', 355, 0.8);
-      say(font, 'WINS ' + a.wins + '   CONTINUES ' + a.continues + '   TIME ' + Math.floor(a.time / 60) + ':' + String(a.time % 60).padStart(2, '0'), 390, 0.65);
+      say(font, a.timeattack ? 'TIME ATTACK CLEARED' : a.bossrush ? 'BOSS RUSH CLEARED' : 'ARCADE CLEARED', 355, 0.8);
+      if (a.timeattack) {
+        say(big, clock(a.ticks), 400, 1.1);
+        say(font, !a.record || a.ticks < a.record.ticks ? 'NEW RECORD' : 'BEST ' + clock(a.record.ticks) + '  ' + a.record.who, 435, 0.65);
+        say(font, 'CONTINUES ' + a.continues, 462, 0.55);
+      } else say(font, 'WINS ' + a.wins + '   CONTINUES ' + a.continues + '   TIME ' + Math.floor(a.time / 60) + ':' + String(a.time % 60).padStart(2, '0'), 390, 0.65);
     }
   }
   // victory screen after a match: info = { entry, pal, name, quote }. Any button skips; then back to the title.
@@ -703,10 +713,19 @@ export class FrontEnd {
     m.font(ctx, font, txt, S.pos[0], S.pos[1]);
     if (!g.done) m.font(ctx, [2, 0, 0], (document.body.classList.contains('touch') ? 'TAP LEFT / RIGHT = STAGE   TAP CENTRE = OK' : 'LEFT / RIGHT = STAGE   BUTTON = OK   ESC = BACK'), m.W / 2, S.pos[1] - 24);
   }
+  // Time Attack's best for this length of ladder, along the bottom of the select screen (Ikemen's "best record" line)
+  drawRecord(ctx) {
+    if (!this.mode || !this.mode.timeattack || !this.tm || !this.tm[1].done) return;
+    // the ladder's length depends on who is left out of it: the pick, or else whoever the cursor is on
+    const c = this.c[0], under = this.shown(this.slots()[c.row * this.S.cols + c.col]);
+    const me = c.picks.length ? c.picks.map(p => p.entry) : under ? [under] : [], r = bestTime(buildLadder(this.getRoster(), me, 1).length);
+    if (r) this.sayMid(ctx, this.menu.font, 'BEST ' + clock(r.ticks) + '  ' + r.who, 52, 0.55);
+  }
   drawSelect(ctx) {
     const m = this.m, S = this.S, slots = this.slots();
     m.drawBG(ctx, m.selectBG, 0);
     m.font(ctx, S.title.font, this.mode.title, S.title.off[0], S.title.off[1]);
+    this.drawRecord(ctx);
     // big faces (hovered character until confirmed)
     for (let i = 0; i < 2; i++) {
       const c = this.c[i], P = S.p[i], hov = slots[c.row * S.cols + c.col], e = this.shown(c.pick || hov); if (!e) continue;

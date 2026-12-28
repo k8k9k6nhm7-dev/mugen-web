@@ -1,3 +1,4 @@
+import { tickTime, drawTime } from './timeattack.js';
 import { BOSS_BUFF, tickBoss } from './boss.js';
 import { tickDust, drawDust, drawCaptives, drawCaptureSmoke, isCaptured } from './dust.js';
 import { drawStones } from './stones.js';
@@ -229,6 +230,7 @@ export class Game {
     if (R) R.step();
     tickMinions(this);
     tickBoss(this);
+    tickTime(this);
     for (const h of this.helpers) if (mine(h)) h.step(true);
     for (const p of this.players) if (live(p)) p.advance();
     for (const h of this.helpers) if (mine(h)) h.advance();
@@ -526,7 +528,7 @@ export class Game {
     drawCaptureSmoke(this, ctx);
     drawMinionBars(this, ctx);
     drawStones(this, ctx);
-    drawDamage(this, ctx);
+    drawDamage(this, ctx); drawTime(this, ctx);
     for (const e of this.explods) if (e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.owner, 0, allFx);
     drawFx(this, ctx);
     for (const s of this.sparks) {
