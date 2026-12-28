@@ -1,5 +1,6 @@
 import { tickDust, drawDust, drawCaptives, drawCaptureSmoke, isCaptured } from './dust.js';
 import { drawStones } from './stones.js';
+import { trackDamage, drawDamage } from './dmgnum.js';
 import { tickMinions, dismissAll, minionInput, tintMinion, drawMinionBars } from './minion.js';
 // Game loop, rendering, and input.
 import { Player, T, KEY, EV } from './engine.js';
@@ -122,11 +123,15 @@ export class Game {
   }
   // Training helpers: win life back after a quiet moment, keep power full
   trainingTick() {
-    const O = this.opts; if (!O || O.mode !== 'training' || !this.round || this.round.roundState() !== 2) return;
+    const O = this.opts; if (!O || O.mode !== 'training' || !this.round) return;
+    const fighting = this.round.roundState() === 2;
+    if (O.damageNumbers) for (const p of this.players) trackDamage(this, p);   // also after the fight ends, so the killing blow shows
+    if (!fighting) return;
     for (const p of this.players) {
       const mx = p.consts('data.life')[0];
       if (O.infPower) p.power = p.consts('data.power')[0] || 3000;
       if (O.autoRecover && p.life > 0 && p.life < mx && (this.tickCount - (p.lastHurt || 0)) > 75 && p.moveType === 'I' && p.hitPauseTime <= 0) p.life = Math.min(mx, p.life + Math.max(1, Math.round(mx / 90)));
+      if (p.dmgSeen) p.dmgSeen.life = p.life;   // recovered life isn't counted back as damage
     }
   }
   // everyone who still counts for a side this round: Tag keeps its benched members in the fight
@@ -516,6 +521,7 @@ export class Game {
     drawCaptureSmoke(this, ctx);
     drawMinionBars(this, ctx);
     drawStones(this, ctx);
+    drawDamage(this, ctx);
     for (const e of this.explods) if (e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.owner, 0, allFx);
     drawFx(this, ctx);
     for (const s of this.sparks) {

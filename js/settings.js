@@ -22,7 +22,7 @@ const base = () => ({
 });
 export const DEFAULTS = () => ({
   vs: { ...base(), opponent: 'human' },
-  training: { ...base(), time: -1, dummy: 'stand', autoRecover: true, infPower: true },
+  training: { ...base(), time: -1, dummy: 'stand', autoRecover: true, infPower: true, damageNumbers: true },
   watch: { ...base(), level2: 4 },
   arcade: base(),
   volume: 60,
