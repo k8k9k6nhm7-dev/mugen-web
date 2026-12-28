@@ -134,7 +134,7 @@ export function createTouchUI(api) {
   addEventListener('pointerup', up); addEventListener('pointercancel', up);
   addEventListener('blur', releaseAll); document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
   for (const t of ['contextmenu', 'gesturestart', 'dblclick']) addEventListener(t, e => { if (enabled()) e.preventDefault(); });
-  addEventListener('touchmove', e => { if (enabled() && !e.target.closest('header,.tmoves')) e.preventDefault(); }, { passive: false });
+  addEventListener('touchmove', e => { if (enabled() && !e.target.closest('header,.tmoves,.movelist')) e.preventDefault(); }, { passive: false });
 
   // ---- adaptive button set
   let shownKey = '';

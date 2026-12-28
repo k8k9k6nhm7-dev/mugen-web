@@ -8,7 +8,8 @@ import { FrontEnd, validPals } from './frontend.js';
 import { cpuInput } from './ai.js';
 import { dismissAll } from './minion.js';
 import { createTouchUI } from './touch.js';
-import { settings } from './settings.js';
+import { settings, keyName, padButtonName } from './settings.js';
+import { createMoveList } from './movelist.js';
 import * as store from './store.js';
 import { RANKS, autoRank, chosenRank, setRank } from './arcade.js';
 
@@ -336,7 +337,7 @@ async function addMotif(files) {
   if (fe) fe.close();
   fe = new FrontEnd(m, game.audio, input, () => roster, async (mode, c1, c2, pal1, pal2, stg, sel) => {
     const okey = mode.arcade ? 'arcade' : mode.key === 'versus' ? 'vs' : mode.key; game.opts = settings.matchOpts(okey);
-    if (game.opts && mode.arcade) game.opts.level = fe.arcadeLevel;
+    if (game.opts && mode.arcade) { game.opts.level = fe.arcadeLevel; game.opts.boss = fe.arc && fe.arc.perk; }
     // survival: single rounds, and your side starts with the health it had left
     if (game.opts && mode.survival) Object.assign(game.opts, { survival: true, rounds: [1, 1], draws: 0, carry: fe.arc && fe.arc.carry });
     if (game.opts) $('ailv').value = String(game.opts.level);
@@ -492,7 +493,7 @@ const pauseMenu = { open: false, sel: 0, prev: 0 };
 const LVWORD = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT'];
 function setAiLevel(d) { const n = Math.max(1, Math.min(8, (parseInt($('ailv').value, 10) || 4) + d)); $('ailv').value = String(n); $('log').textContent = 'AI level ' + n; return n; }
 const aiOn = () => ['watch', 'cpu'].includes($('ai').value);
-const pauseItems = () => ['CONTINUE', 'RESET MATCH', 'FULLSCREEN'].concat(aiOn() ? ['AI LEVEL ' + LVWORD[parseInt($('ailv').value, 10) || 4]] : [], fe ? ['EXIT TO MENU'] : []);
+const pauseItems = () => ['CONTINUE', 'MOVE LIST', 'RESET MATCH', 'FULLSCREEN'].concat(aiOn() ? ['AI LEVEL ' + LVWORD[parseInt($('ailv').value, 10) || 4]] : [], fe ? ['EXIT TO MENU'] : []);
 const isForm = t => t && /^(input|textarea|select|button)$/i.test(t.tagName || '');
 // page shortcuts (work anywhere except while typing in a form control): F2 menu, F3 cycle P2 mode, F7/F8 AI level -/+
 addEventListener('keydown', e => {
@@ -517,16 +518,46 @@ function hotkey(e) {
 // controller: Back/Select = Esc (menu back, or the pause menu in a match); say when one is found
 input.onBack(() => { if (loading) return; if (fe && fe.active) fe.esc = true; else togglePauseMenu(); });
 addEventListener('gamepadconnected', e => { $('log').textContent = 'Controller connected: ' + (e.gamepad.id || 'gamepad').replace(/\s*\(.*$/, '') + ' (pad ' + (e.gamepad.index + 1) + ' = player ' + (e.gamepad.index === 0 ? '1' : '2') + ')'; });
-function togglePauseMenu() { if (!game.players.length) return; pauseMenu.open = !pauseMenu.open; pauseMenu.sel = 0; pauseMenu.prev = ~0; paused = pauseMenu.open; }
+function togglePauseMenu() { if (!game.players.length) return; if (moves.isOpen()) { moves.close(); return; } pauseMenu.open = !pauseMenu.open; pauseMenu.sel = 0; pauseMenu.prev = ~0; paused = pauseMenu.open; }
 function pauseAct(i) {
   const it = pauseItems()[i] || '';
   if (it.startsWith('AI LEVEL')) { const n = parseInt($('ailv').value, 10) || 4; setAiLevel(n >= 8 ? -7 : 1); return; } // stays open: cycles 1-8
+  if (it === 'MOVE LIST') { pauseMenu.open = false; pauseMenu.prev = ~0; moves.open(); return; }          // stays paused underneath
   pauseMenu.open = false; paused = false;
   if (it === 'RESET MATCH') { game.round = null; game.newMatch(); }
   else if (it === 'FULLSCREEN') toggleFullscreen();
   else if (it === 'EXIT TO MENU' && fe) { fe.open(); }
 }
+// the legend under the move list: that player's own keys, or the pad's button names when a controller is connected
+function moveKeys(side) {
+  const versus = $('ai').value === 'human', pl = versus ? side : 0;   // against the CPU or a dummy, the keys are player 1's
+  const pad = [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(p => p && p.connected)[pl];
+  const own = pad ? settings.pads()[pl] : versus || settings.d.keys ? settings.keys()[pl] : { x: 'q', y: 'e', z: 'r', a: 'z', b: 'x', c: 'c' };   // the one-player layout
+  return ['x', 'y', 'z', 'a', 'b', 'c'].map(k => [k.toUpperCase(), pad ? 'pad ' + padButtonName(own[k]) : String(keyName(own[k])).toUpperCase()]);
+}
+const moves = createMoveList({
+  fighters: () => (game.teams ? game.teams.flatMap(t => t.members) : game.players.slice()),
+  keys: moveKeys,
+  done: () => { input.clearKeys(); pauseMenu.open = true; pauseMenu.sel = 1; pauseMenu.prev = ~0; paused = true; },
+});
+addEventListener('keydown', e => {
+  if (!moves.isOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const k = e.key.toLowerCase();
+  if (k === 'escape' || k === 'enter' || k === 'backspace') moves.close();
+  else if (k === 'arrowup' || k === 'w') moves.scroll(-48);
+  else if (k === 'arrowdown' || k === 's') moves.scroll(48);
+  else if (k === 'arrowleft' || k === 'a') moves.turn(-1);
+  else if (k === 'arrowright' || k === 'd') moves.turn(1);
+}, true);
 function pauseTick() {
+  if (moves.isOpen()) {   // controller: up/down scroll, left/right change fighter, any button goes back
+    const m = input.mask(0, true) | input.mask(1, true), e = m & ~pauseMenu.prev; pauseMenu.prev = m;
+    if (m & 1) moves.scroll(-6); else if (m & 2) moves.scroll(6);
+    else if (e & 4) moves.turn(-1); else if (e & 8) moves.turn(1);
+    else if (e & (16 | 32 | 64 | 128 | 256 | 512 | 1024)) moves.close();
+    return;
+  }
   if (!pauseMenu.open) return;
   const m = input.mask(0, true) | input.mask(1, true), n = pauseItems().length, e = m & ~pauseMenu.prev; pauseMenu.prev = m;
   if (e & 1) pauseMenu.sel = (pauseMenu.sel + n - 1) % n; else if (e & 2) pauseMenu.sel = (pauseMenu.sel + 1) % n;

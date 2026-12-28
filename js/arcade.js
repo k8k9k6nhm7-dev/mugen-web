@@ -30,7 +30,9 @@ export function buildLadder(roster, mine, size = 1, rnd = Math.random) {
   const others = roster.filter(e => !mine.includes(e)), from = others.length ? others : roster;
   const tier = n => shuffle(from.filter(e => rankOf(e) === n), rnd);
   const a = tier(1), b = tier(2), c = tier(3);
-  const boss = c.shift() || b.shift() || a.shift();
+  // with no Boss to end on, any of the rest may be the one (it gets powered up for that fight: boss.js)
+  let boss = c.shift();
+  if (!boss) { const rest = [...a, ...b]; boss = rest[Math.floor(rnd() * rest.length)]; for (const t of [a, b]) if (t.includes(boss)) t.splice(t.indexOf(boss), 1); }
   const mid = b.shift();
   const first = a.splice(0, MATCHES[0]);
   while (first.length < MATCHES[0] && b.length) first.push(b.shift());

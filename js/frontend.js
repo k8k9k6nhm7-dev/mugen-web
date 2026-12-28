@@ -6,6 +6,7 @@ import { settings } from './settings.js';
 import { faceShot } from './lifebar.js';
 import { OptionsScreen } from './options.js';
 import { buildLadder, rampLevel, randomPool, rankOf, survivalFoes, bestStreak } from './arcade.js';
+import { pickPerk, perkInfo } from './boss.js';
 
 const MODES = [
   { key: 'arcade', label: 'ARCADE', title: 'ARCADE', both: false, cpu: true, arcade: true },
@@ -137,6 +138,9 @@ export class FrontEnd {
     const st = this.getStages ? this.getStages() : [];
     this.stageEntry = st.length ? st[Math.floor(Math.random() * st.length)] : null;
     this.matchNo = a.i; this.stg = null; this.finish = 28; a.warned = false;
+    // the boss fight with nobody Boss-ranked in it: its lead gets a passive (kept for that rung, so a continue faces the same one)
+    const bossFight = a.survival ? (a.i + 1) % 10 === 0 : a.i === a.ladder.length - 1;
+    a.perk = bossFight && rankOf(foes[0]) < 3 ? (a.perks ||= {})[a.i] ||= pickPerk() : null;
   }
   // arcade ramps along the ladder; survival starts two below the chosen level and climbs one every third win
   get arcadeLevel() {
@@ -278,7 +282,7 @@ export class FrontEnd {
   // versus screen (Ikemen start.f_selectVersus): fade in, show both portraits and names for V.time ticks, any human button skips
   goVersus() {
     const a = this.arc;
-    if (this.mode && this.mode.arcade && a && !a.warned && (a.survival ? rankOf(a.ladder[a.i][0]) === 3 : a.ladder.length > 1 && a.i === a.ladder.length - 1)) { this.goWarning(); return; }
+    if (this.mode && this.mode.arcade && a && !a.warned && (a.perk || (a.survival ? rankOf(a.ladder[a.i][0]) === 3 : a.ladder.length > 1 && a.i === a.ladder.length - 1))) { this.goWarning(); return; }
     this.sync(); this.state = 'versus'; this.t = -this.V.fadeIn; this.matchNo++; this.leaving = false; this.m.resetBG(this.m.versusBG);
     this.stopBgm(); this.startFade(-1, this.V.fadeIn); this.playBgm('vs');
   }
@@ -314,7 +318,9 @@ export class FrontEnd {
     }
     ctx.save(); ctx.globalAlpha = 0.55 + 0.45 * beat; this.sayMid(ctx, this.menu.act, 'WARNING', 112, 1.9); ctx.restore();
     this.sayMid(ctx, this.menu.font, this.arc && this.arc.survival ? 'BOSS FIGHT' : 'FINAL OPPONENT', 145, 0.75);
-    this.sayMid(ctx, this.menu.act, foe.entry.name, 405, 1.1);
+    const perk = this.arc && perkInfo(this.arc.perk);
+    this.sayMid(ctx, this.menu.act, foe.entry.name, perk ? 382 : 405, perk ? 0.9 : 1.1);
+    if (perk) { this.sayMid(ctx, this.menu.act, perk.name, 405, 0.7); this.sayMid(ctx, this.menu.font, perk.text, 424, 0.5); }
   }
   // a centred line in the screenpack's menu font; y and size in 640x480 terms
   sayMid(ctx, spec, text, y, size = 1) {

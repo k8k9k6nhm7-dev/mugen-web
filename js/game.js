@@ -1,3 +1,4 @@
+import { BOSS_BUFF, tickBoss } from './boss.js';
 import { tickDust, drawDust, drawCaptives, drawCaptureSmoke, isCaptured } from './dust.js';
 import { drawStones } from './stones.js';
 import { trackDamage, drawDamage } from './dmgnum.js';
@@ -111,12 +112,15 @@ export class Game {
       const pct = O ? O.life[s] / 100 : 1;
       let avg = 0; for (const p of mem) avg += (p.c.consts['data.life'] || [1000])[0] * pct; avg /= Math.max(1, mem.length);
       for (const p of mem) {
+        // arcade / survival's made-up boss is the lead of the opposing side (set up afresh every round)
+        p.boss = O && O.boss && s === 1 && p === mem[0] ? { perk: O.boss, used: false } : null;
         let lm = (p.c.consts['data.life'] || [1000])[0] * pct;
         if (O) {
           if (mode === 'single' && mem.length === 1 && otherN > 1 && other !== 'single') lm *= O.singleVsTeam / 100;
           else if ((mode === 'simul' || mode === 'tag') && O.lifeShare) lm = avg;
           else if (mode === 'turns' && O.lifeShare && mem.length > 1) lm /= mem.length;
         }
+        if (p.boss) lm *= BOSS_BUFF.life;
         p.setLifeMax(O ? Math.max(1, Math.round(lm)) : null);
       }
     }
@@ -224,6 +228,7 @@ export class Game {
     for (const p of this.players) if (live(p)) p.step(true); else p.updateCommandsOnly();
     if (R) R.step();
     tickMinions(this);
+    tickBoss(this);
     for (const h of this.helpers) if (mine(h)) h.step(true);
     for (const p of this.players) if (live(p)) p.advance();
     for (const h of this.helpers) if (mine(h)) h.advance();

@@ -1,4 +1,5 @@
 import { snap, dampen } from './stones.js';
+import { BOSS_BUFF } from './boss.js';
 import { disintegrate } from './dust.js';
 // Fight engine core: players, state machine, controllers, triggers, physics.
 import { compile, splitTop, truthy, num } from './expr.js';
@@ -140,7 +141,13 @@ export class Player {
     this.enterState(0, {});
   }
   setLifeMax(v) { this.lifeMax = v; this._lm = v == null ? null : [v]; }
-  consts(name) { if (this._lm && name === 'data.life') return this._lm; return this.c.consts[name] || DEFAULT_CONSTS[name] || [0]; }
+  consts(name) {
+    if (this._lm && name === 'data.life') return this._lm;
+    const v = this.c.consts[name] || DEFAULT_CONSTS[name] || [0];
+    if (this.boss && name === 'data.attack') return [v[0] * BOSS_BUFF.attack * (this.boss.perk === 'berserk' && this.life < this.consts('data.life')[0] * 0.4 ? 1.35 : 1)];
+    if (this.boss && name === 'data.defence') return [v[0] * BOSS_BUFF.defence];
+    return v;
+  }
   constVal(name) {
     name = String(name).toLowerCase();
     const r = this.constVal0(name);

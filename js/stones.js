@@ -16,7 +16,7 @@ export function snap(p) {
   const all = g.teams ? g.teams[side ^ 1].members : g.players.filter(q => q.side !== side);
   const foes = all.filter(q => q.life > 0 && !q.minion);
   if (!foes.length) return;
-  if (foes.length === 1) { const v = foes[0]; v.life = Math.max(1, Math.ceil(v.life / 2)); v.lastHurt = g.tickCount; v.palfx = { t: 0, time: 50, add: [-120, -120, -120], mul: [256, 256, 256], sinadd: [0, 0, 0], period: 0, color: 0.1, invertall: 0, invb: 0, hue: 0 }; return; }
+  if (foes.length === 1) { const v = foes[0]; v.life = Math.max(1, Math.ceil(v.life / 2)); v.lastHurt = g.tickCount; v.palfx = { t: 0, time: 50, add: [-120, -120, -120], mul: [256, 256, 256], sinadd: [0, 0, 0], sinaddP: 0, sinmul: [0, 0, 0], sinmulP: 0, sincolor: 0, sincolorP: 0, sinhue: 0, sinhueP: 0, sinscroll: 0, sinscrollP: 0, scroll: 0, color: 0.1, invertall: 0, invb: 0, hue: 0 }; return; }
   for (let i = foes.length - 1; i > 0; i--) { const j = g.rand(i + 1); [foes[i], foes[j]] = [foes[j], foes[i]]; }
   for (const v of foes.slice(0, Math.ceil(foes.length / 2))) {
     v.life = 0; v.snapped = true; v.lastAttacker = p.root || p; v.stateOwner = null; v.boundTo = null; v.hitdef = null;

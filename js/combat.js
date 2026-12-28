@@ -1,4 +1,5 @@
 import { dampen } from './stones.js';
+import { bossArmor, bossLeech } from './boss.js';
 import { MINION_ATTACK } from './minion.js';
 import { disintegrate } from './dust.js';
 // Hit detection and HitDef resolution.
@@ -113,7 +114,7 @@ function releaseHeld(game, holder) {
 export function applyHit(game, a, d, h, src, proj) {
   src = src || a; const root = a.root || a;
   h.used = true;
-  const ov = d.hitOverrides.find(o => attrMatch(h.attr, o.spec));
+  const ov = d.hitOverrides.find(o => attrMatch(h.attr, o.spec)) || bossArmor(d, h, d.boss ? canGuard(d, h) : false);
   if (ov && ov.keepstate) {
     // Ikemen HitOverride keepstate (super armor): the hit lands (damage, pause, spark, sound, power) but the victim keeps his state and velocity
     const am = (a.attackMul || root.attackMul || [1])[0] * (root.minion ? MINION_ATTACK : 1), cd = d.customDefense || 1;
@@ -124,7 +125,7 @@ export function applyHit(game, a, d, h, src, proj) {
       else (a.projEvents ||= new Map()).set(src.id, { type: 'hit', tick: game.tickCount });
       releaseHeld(game, d);
       d.hitPauseTime = h.pausetime[1];
-      d.life = Math.max(1, d.life - dmg); d.lastHurt = game.tickCount;
+      d.life = Math.max(1, d.life - dmg); d.lastHurt = game.tickCount; bossLeech(root, dmg);
       if (ov.iframes > 0) d.armorInv = ov.iframes;   // extension: armour that can't be shredded by a multi-hit move or a crowd
       const gp = h.givepower[0] >= 0 ? h.givepower[0] : Math.floor(h.damage[0] * 0.7);
       root.power = Math.min(root.consts('data.power')[0], root.power + gp);
@@ -166,6 +167,7 @@ export function applyHit(game, a, d, h, src, proj) {
   if (!guarded) { a.hitCount = (a.hitCount || 0) + 1; a.uniqHitCount = (a.uniqHitCount || 0) + 1; }
   const kill = (guarded ? h.guardKill : h.kill) && !d.assert.has('noko');   // NoKO: per fighter here (Ikemen makes an old character's NoKO global)
   d.life = Math.max(kill ? 0 : 1, d.life - dmg);
+  if (!guarded) bossLeech(root, dmg);
   d.lastHurt = d.g ? d.g.tickCount : 0;
   { const mx = d.consts('data.life')[0]; d.redLife = Math.max(d.life, (d.redLife ?? mx) - Math.round(dmg * 0.5)); }   // half the damage taken can be won back while waiting in Tag
   const gp = h.givepower[0] >= 0 ? h.givepower[0] : Math.floor(h.damage[0] * 0.7);
