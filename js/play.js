@@ -304,6 +304,14 @@ $('remember').onchange = async e => {
   }
 };
 
+// Survival (Ikemen system.zss, "Turns/Survival life recovery"): health carries to the next fight, plus the recovery base
+// and a bonus for the time left on the clock. Returned as a share of each member's maximum, in pick order.
+function survivalCarry(R) {
+  const O = game.opts, side = game.teams ? game.teams[0].members : game.players.filter(p => p.side === 0 && !p.minion);
+  const left = R.maxTime > 0 ? Math.max(0, R.curTime) / (R.maxTime * 60) : 1, back = (O.turnsBase + O.turnsBonus * left) / 100;
+  return side.map(p => Math.min(1, Math.max(0, p.life) / p.consts('data.life')[0] + back));
+}
+
 // ---- screenpack (motif): one button, zip or folder, never part of the site
 function motifScore(name, text) {
   const t = text.toLowerCase();
@@ -327,8 +335,10 @@ async function addMotif(files) {
   game.screenCombo = m.combo || null;
   if (fe) fe.close();
   fe = new FrontEnd(m, game.audio, input, () => roster, async (mode, c1, c2, pal1, pal2, stg, sel) => {
-    const okey = mode.key === 'versus' ? 'vs' : mode.key; game.opts = settings.matchOpts(okey);
+    const okey = mode.arcade ? 'arcade' : mode.key === 'versus' ? 'vs' : mode.key; game.opts = settings.matchOpts(okey);
     if (game.opts && mode.arcade) game.opts.level = fe.arcadeLevel;
+    // survival: single rounds, and your side starts with the health it had left
+    if (game.opts && mode.survival) Object.assign(game.opts, { survival: true, rounds: [1, 1], draws: 0, carry: fe.arc && fe.arc.carry });
     if (game.opts) $('ailv').value = String(game.opts.level);
     if (stg && stg !== currentStage) { try { await game.setStage(stg.files, stg.defKey); currentStage = stg; } catch (x) { console.error(x); } }
     if (sel && sel.some(sd => sd.picks.length > 1)) startTeams(sel); else { game.players = []; place(c1, 0, pal1); place(c2, 1, pal2); }
@@ -461,7 +471,7 @@ game.onMatchEnd = R => {
   $('log').textContent = res + ' (' + w[0] + '-' + w[1] + ').' + (fe ? '' : ' Press Restart match to play again.');
   if (fe) setTimeout(() => {
     if (!R.done || fe.active) return;
-    const mode = game.opts && game.opts.mode, arcade = mode === 'arcade' && fe.arc, then = arcade ? () => fe.arcadeAfter(mw === 0) : null, t = mw >= 0 && game.teams ? game.teams[mw] : null;
+    const mode = game.opts && game.opts.mode, arcade = mode === 'arcade' && fe.arc, carry = arcade && game.opts.survival ? survivalCarry(R) : null, then = arcade ? () => fe.arcadeAfter(mw === 0, carry) : null, t = mw >= 0 && game.teams ? game.teams[mw] : null;
     const wp = t ? t.members[t.idx] || t.members[0] : game.players.find(q => q.side === mw), chosen = mw >= 0 && fe.c && fe.c[mw] && fe.c[mw].picks[t ? t.idx : 0];   // no fe.c until the select screen has been opened
     const pick = chosen && wp && chosen.entry.ch === wp.c ? chosen : null;
     // a match started without the select screen (files loaded straight in) has no pick: show the winner anyway

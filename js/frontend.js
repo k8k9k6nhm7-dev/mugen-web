@@ -5,10 +5,11 @@ import { nums } from './motif.js';
 import { settings } from './settings.js';
 import { faceShot } from './lifebar.js';
 import { OptionsScreen } from './options.js';
-import { buildLadder, rampLevel, randomPool } from './arcade.js';
+import { buildLadder, rampLevel, randomPool, rankOf, survivalFoes, bestStreak } from './arcade.js';
 
 const MODES = [
   { key: 'arcade', label: 'ARCADE', title: 'ARCADE', both: false, cpu: true, arcade: true },
+  { key: 'survival', label: 'SURVIVAL', title: 'SURVIVAL', both: false, cpu: true, arcade: true, survival: true },
   { key: 'versus', label: 'VS MODE', title: 'VERSUS MODE', both: true },
   { key: 'training', label: 'TRAINING', title: 'TRAINING', both: false },
   { key: 'watch', label: 'WATCH', title: 'WATCH MODE', both: false, watch: true },
@@ -114,14 +115,15 @@ export class FrontEnd {
   // ---- lifecycle
   sync() { const a = this.input.mask(0, true), b = this.input.mask(1, true); this.prev = [a, b, a | b]; this.hold = [0, 0, 0]; }
   open() { this.active = true; this.sync(); this.goTitle(); }
-  close() { this.active = false; this.stopBgm(); }
+  close() { this.active = false; this.stopBgm(); if (this.alarm) { this.alarm(); this.alarm = null; } }
   // ---- arcade (Ikemen: pick your side once, then fight down a ladder; lose and you get a countdown to continue)
   startArcade() {
     const mine = this.c[0].picks.map(p => ({ ...p })), foe = this.team[1];
     if (this.arc && this.arc.again) { this.arc.mine = mine; this.arc.again = false; }
     else {
-      const ladder = buildLadder(this.getRoster(), mine.map(p => p.entry), foe.n);
-      this.arc = { i: 0, ladder, mine, team: this.team.map(t => ({ ...t })), continues: 0, wins: 0, started: performance.now() };
+      const survival = !!this.mode.survival, picks = mine.map(p => p.entry);
+      const ladder = survival ? [survivalFoes(this.getRoster(), picks, foe.n, 0, null)] : buildLadder(this.getRoster(), picks, foe.n);
+      this.arc = { survival, carry: null, i: 0, ladder, mine, team: this.team.map(t => ({ ...t })), continues: 0, wins: 0, started: performance.now() };
     }
     this.arcadeMatch();
   }
@@ -134,16 +136,22 @@ export class FrontEnd {
     for (const c of this.c) { c.done = true; c.pick = c.picks[c.picks.length - 1].entry; c.pal = c.picks[0].pal; }
     const st = this.getStages ? this.getStages() : [];
     this.stageEntry = st.length ? st[Math.floor(Math.random() * st.length)] : null;
-    this.matchNo = a.i; this.stg = null; this.finish = 28;
+    this.matchNo = a.i; this.stg = null; this.finish = 28; a.warned = false;
   }
-  get arcadeLevel() { return this.arc ? rampLevel(settings.d.arcade.level, this.arc.i, this.arc.ladder.length) : null; }
+  // arcade ramps along the ladder; survival starts two below the chosen level and climbs one every third win
+  get arcadeLevel() {
+    const a = this.arc, base = settings.d.arcade.level;
+    return !a ? null : a.survival ? Math.max(1, Math.min(8, base - 2 + Math.floor(a.wins / 3))) : rampLevel(base, a.i, a.ladder.length);
+  }
   wake() { if (!this.active) { this.active = true; this.sync(); } }
   // called once the match (and its victory screen) is over
-  arcadeAfter(won) {
+  arcadeAfter(won, carry = null) {
     const a = this.arc; this.wake();
     if (!a) { this.goTitle(); return; }
+    if (a.survival && !won) { a.best = bestStreak(a.wins); this.goEnd('gameover'); return; }
     if (!won) { this.goEnd('continue'); return; }
     a.wins++; a.i++;
+    if (a.survival) { a.carry = carry; a.ladder.push(survivalFoes(this.getRoster(), a.mine.map(p => p.entry), a.team[1].n, a.wins, a.ladder[a.i - 1][0])); }
     if (a.i >= a.ladder.length) { this.goEnd('ending'); return; }
     this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus();
   }
@@ -174,16 +182,13 @@ export class FrontEnd {
     const m = this.m, a = this.arc; m.drawBG(ctx, m.victoryBG, 0);
     ctx.save(); ctx.fillStyle = 'rgba(0,0,0,.66)'; ctx.fillRect(0, 0, m.W, m.H); ctx.restore();
     const k = m.W / 640, mid = m.W / 2, font = this.menu.font, big = this.menu.act;
-    const say = (spec, text, y, size = 1) => {
-      const fnt = m.fonts.get(spec[0]), has = c => c === ' ' || (fnt && fnt.glyphs && (fnt.glyphs.has(c.charCodeAt(0)) || fnt.glyphs.has(c.toUpperCase().charCodeAt(0))));
-      if ([...text].every(has)) { m.font(ctx, [spec[0], spec[1], 0, ...spec.slice(3)], text, mid, y * k, size, size); return; }
-      // screenpack menu fonts often have no digits or punctuation: those lines are drawn plain
-      ctx.save(); ctx.font = 'bold ' + Math.round(30 * size * k) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 5 * k; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
-      ctx.strokeText(text, mid, y * k); ctx.fillText(text, mid, y * k); ctx.restore();
-    };
+    const say = (spec, text, y, size) => this.sayMid(ctx, spec, text, y, size);
     if (this.state === 'continue') {
       say(big, 'CONTINUE?', 170); say(big, String(Math.max(0, 9 - Math.floor(this.t / 60))), 260, 1.8);
       say(font, document.body.classList.contains('touch') ? 'TAP TO CONTINUE' : 'PRESS A BUTTON', 340, 0.7);
+    } else if (this.state === 'gameover' && a && a.survival) {
+      say(big, 'GAME OVER', 170, 1.4); say(font, 'FIGHTS WON ' + a.wins, 270, 1); say(font, 'BEST ' + Math.max(a.best, a.wins), 320, 0.8);
+      if (a.wins > a.best) say(big, 'NEW RECORD', 390);
     } else if (this.state === 'gameover') say(big, 'GAME OVER', 250, 1.4);
     else if (a) {
       say(big, 'CONGRATULATIONS', 80);
@@ -272,8 +277,53 @@ export class FrontEnd {
   }
   // versus screen (Ikemen start.f_selectVersus): fade in, show both portraits and names for V.time ticks, any human button skips
   goVersus() {
+    const a = this.arc;
+    if (this.mode && this.mode.arcade && a && !a.warned && (a.survival ? rankOf(a.ladder[a.i][0]) === 3 : a.ladder.length > 1 && a.i === a.ladder.length - 1)) { this.goWarning(); return; }
     this.sync(); this.state = 'versus'; this.t = -this.V.fadeIn; this.matchNo++; this.leaving = false; this.m.resetBG(this.m.versusBG);
     this.stopBgm(); this.startFade(-1, this.V.fadeIn); this.playBgm('vs');
+  }
+  // the last rung of the arcade ladder is announced first: alarm, red flashes, the boss's portrait
+  goWarning() {
+    this.arc.warned = true; this.sync(); this.state = 'warning'; this.t = 0; this.leaving = false; this.tapSkip = false;
+    this.stopBgm(); this.startFade(-1, 12); this.alarm = this.audio.alarm();
+  }
+  tickWarning() {
+    const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true)) & BTN & ~15;
+    const skip = this.tapSkip || !!e || this.esc; this.tapSkip = false; this.esc = false;
+    if (this.leaving) return;
+    if (this.t >= 260 || (skip && this.t >= 30)) { this.leaving = true; this.startFade(1, 12, () => { if (this.alarm) this.alarm(); this.alarm = null; this.goVersus(); }); }
+  }
+  drawWarning(ctx) {
+    const m = this.m, k = m.W / 640, mid = m.W / 2, H = m.H, t = this.t;
+    const foe = this.c[1].picks[0], beat = 0.5 + 0.5 * Math.sin(t / 60 * Math.PI * 2.4);
+    ctx.fillStyle = '#080000'; ctx.fillRect(0, 0, m.W, H);
+    const g = ctx.createRadialGradient(mid, H / 2, 20 * k, mid, H / 2, m.W * 0.7);
+    g.addColorStop(0, `rgba(190,0,0,${0.35 + 0.4 * beat})`); g.addColorStop(1, 'rgba(40,0,0,0.2)'); ctx.fillStyle = g; ctx.fillRect(0, 0, m.W, H);
+    // the portrait slides in from the right
+    const im = this.portrait(foe.entry, 1, foe.pal) || this.portrait(foe.entry, 0, foe.pal) || this.faceShot(foe.entry);
+    if (im) {
+      const s = Math.min(260 * k / im.width, 210 * k / im.height), w = im.width * s, h = im.height * s, slide = Math.pow(Math.max(0, 1 - t / 25), 2) * m.W / 2;
+      ctx.drawImage(im, mid - w / 2 + slide, 265 * k - h / 2, w, h);
+    }
+    // hazard tape, top and bottom, scrolling opposite ways
+    for (const [y, dir] of [[18, 1], [430, -1]]) {
+      ctx.save(); ctx.beginPath(); ctx.rect(0, y * k, m.W, 32 * k); ctx.clip();
+      ctx.fillStyle = '#f2c200'; ctx.fillRect(0, y * k, m.W, 32 * k); ctx.fillStyle = '#111';
+      for (let x = -80 + ((t * 1.5 * dir) % 40); x < 700; x += 40) { ctx.beginPath(); ctx.moveTo(x * k, (y + 32) * k); ctx.lineTo((x + 20) * k, (y + 32) * k); ctx.lineTo((x + 52) * k, y * k); ctx.lineTo((x + 32) * k, y * k); ctx.fill(); }
+      ctx.restore();
+    }
+    ctx.save(); ctx.globalAlpha = 0.55 + 0.45 * beat; this.sayMid(ctx, this.menu.act, 'WARNING', 112, 1.9); ctx.restore();
+    this.sayMid(ctx, this.menu.font, this.arc && this.arc.survival ? 'BOSS FIGHT' : 'FINAL OPPONENT', 145, 0.75);
+    this.sayMid(ctx, this.menu.act, foe.entry.name, 405, 1.1);
+  }
+  // a centred line in the screenpack's menu font; y and size in 640x480 terms
+  sayMid(ctx, spec, text, y, size = 1) {
+    const m = this.m, k = m.W / 640, mid = m.W / 2;
+    const fnt = m.fonts.get(spec[0]), has = c => c === ' ' || (fnt && fnt.glyphs && (fnt.glyphs.has(c.charCodeAt(0)) || fnt.glyphs.has(c.toUpperCase().charCodeAt(0))));
+    if ([...text].every(has)) { m.font(ctx, [spec[0], spec[1], 0, ...spec.slice(3)], text, mid, y * k, size, size); return; }
+    // screenpack menu fonts often have no digits or punctuation: those lines are drawn plain
+    ctx.save(); ctx.font = 'bold ' + Math.round(30 * size * k) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 5 * k; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+    ctx.strokeText(text, mid, y * k); ctx.fillText(text, mid, y * k); ctx.restore();
   }
   startMatch() {
     const sel = this.c.map((c, i) => ({ mode: this.team[i].mode, picks: c.picks.map(p => ({ entry: p.entry, pal: p.pal })) }));
@@ -357,7 +407,7 @@ export class FrontEnd {
     if (this.fadeDir) { this.fade += this.fadeDir / this.fadeLen; if (this.fadeDir < 0 && this.fade <= 0) { this.fade = 0; this.fadeDir = 0; } if (this.fadeDir > 0 && this.fade >= 1) { this.fade = 1; this.fadeDir = 0; const nx = this.next; this.next = null; if (nx) nx(); } }
     this.m.tickRunners();
     if (this.state === 'options') { this.m.tickBG(this.m.titleBG); this.opt.tick(); if (this.esc) { this.esc = false; this.back(); } }
-    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else if (this.state === 'continue' || this.state === 'gameover' || this.state === 'ending') this.tickEnd(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
+    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else if (this.state === 'warning') this.tickWarning(); else if (this.state === 'continue' || this.state === 'gameover' || this.state === 'ending') this.tickEnd(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
   }
   tickTitle() {
     const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
@@ -486,7 +536,7 @@ export class FrontEnd {
   // pointer: coordinates already in motif space
   tap(x, y) {
     if (!this.active || this.fadeDir > 0) return;
-    if (['versus', 'victory', 'continue', 'gameover', 'ending'].includes(this.state)) { this.tapSkip = true; return; }
+    if (['versus', 'warning', 'victory', 'continue', 'gameover', 'ending'].includes(this.state)) { this.tapSkip = true; return; }
     if (this.state === 'options') { this.opt.tap(x, y); return; }
     if (this.state === 'title') {
       const mn = this.menu;
@@ -518,7 +568,7 @@ export class FrontEnd {
   draw(ctx, w, h) {
     const m = this.m; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.scale(w / m.W, h / m.H); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     const clr = this.state === 'title' ? m.titleClear : this.state === 'versus' ? m.versusClear : this.state === 'select' ? m.selectClear : m.victoryClear; ctx.fillStyle = `rgb(${clr[0] | 0},${clr[1] | 0},${clr[2] | 0})`; ctx.fillRect(0, 0, m.W, m.H);
-    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else if (this.state === 'select') this.drawSelect(ctx); else this.drawEnd(ctx);
+    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else if (this.state === 'select') this.drawSelect(ctx); else if (this.state === 'warning') this.drawWarning(ctx); else this.drawEnd(ctx);
     if (this.fade > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(1, this.fade)})`; ctx.fillRect(0, 0, m.W, m.H); }
     ctx.restore();
   }

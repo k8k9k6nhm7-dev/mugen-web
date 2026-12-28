@@ -48,3 +48,22 @@ export function buildLadder(roster, mine, size = 1, rnd = Math.random) {
 
 // CPU difficulty climbs along the ladder (Ikemen's AI ramping): two steps under the setting at the start, one over at the end
 export const rampLevel = (base, i, n) => Math.max(1, Math.min(8, base + (n > 1 ? Math.round(-2 + 3 * i / (n - 1)) : 0)));
+
+// ---- survival: opponents are drawn one fight at a time, for as long as you keep winning. Bosses come every tenth fight,
+// Strong characters can turn up from the sixth; whoever you just beat does not come straight back if there is anyone else.
+export function survivalFoes(roster, mine, size, wins, last, rnd = Math.random) {
+  const pick = list => list[Math.floor(rnd() * list.length)];
+  const fresh = list => { let l = list.filter(e => !mine.includes(e)); if (!l.length) l = list; const m = l.filter(e => e !== last); return m.length ? m : l; };
+  const of = r => roster.filter(e => rankOf(e) === r), n = wins + 1;
+  let pool = n % 10 === 0 && of(3).length ? of(3) : n > 5 && of(2).length && rnd() < 0.3 ? of(2) : of(1);
+  if (!pool.length) pool = randomPool(roster);
+  if (!pool.length) pool = roster;
+  const lead = pick(fresh(pool)), team = [lead], others = randomPool(roster).length ? randomPool(roster) : roster;
+  while (team.length < size) { const rest = fresh(others).filter(e => !team.includes(e)); team.push(pick(rest.length ? rest : others)); }
+  return team;
+}
+export function bestStreak(wins) {
+  let best = 0;
+  try { best = +localStorage.getItem('mugenweb.survival.best') || 0; if (wins > best) localStorage.setItem('mugenweb.survival.best', String(wins)); } catch { /* storage blocked */ }
+  return best;
+}

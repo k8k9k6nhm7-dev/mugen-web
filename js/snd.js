@@ -83,6 +83,18 @@ export class AudioManager {
   stopAll(owner) { this.stopLoops(l => l.owner === owner); for (const [k, s] of this.channels) if (k.startsWith(owner + ':')) { try { s.stop(); } catch {} this.channels.delete(k); } }
 
   // Generated stand-ins for the engine's common hit/guard sounds (we don't ship or load fight.snd).
+  // a two-tone siren for the boss warning, made here so no sound file is needed. Returns a function that cuts it off.
+  alarm(cycles = 4) {
+    if (!this.ctx || this.ctx.state !== 'running') return null;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(), g = c.createGain(), step = 0.5;
+    o.type = 'square'; g.gain.setValueAtTime(0, t);
+    for (let i = 0; i < cycles * 2; i++) {
+      const at = t + i * step; o.frequency.setValueAtTime(i % 2 ? 466 : 622, at);
+      g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.14, at + 0.03); g.gain.setValueAtTime(0.14, at + step - 0.08); g.gain.linearRampToValueAtTime(0, at + step - 0.01);
+    }
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + cycles * 2 * step);
+    return () => { try { o.stop(); } catch {} g.disconnect(); };
+  }
   synth(group, num) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const c = this.ctx, t = c.currentTime;

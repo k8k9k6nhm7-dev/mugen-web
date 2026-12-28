@@ -52,7 +52,13 @@ export class Round {
       if (g.teams && !g.players.includes(p)) { p.pos = [-1000, 0]; p.keepLife = p.keepLife || null; p.tagInv = 0; }
       const sd = g.teams ? p.side : i, sl = g.teams ? p.slot : 0;
       // super meter carries over between rounds, as in MUGEN / Ikemen; only a new match empties it
-      p.life = p.keepLife || p.consts('data.life')[0]; p.keepLife = null; if (this.roundNo === 1) p.power = 0; p.redLife = p.life; p.koT = 0; p.tagInv = 0; p.snapped = false;
+      p.life = p.keepLife || p.consts('data.life')[0]; p.keepLife = null; if (this.roundNo === 1) p.power = 0;
+      const carry = this.roundNo === 1 && sd === 0 && g.opts && g.opts.carry ? g.opts.carry[g.teams ? g.teams[0].members.indexOf(p) : 0] : undefined;
+      if (carry !== undefined && !p.minion) {
+        p.life = Math.max(1, Math.round(carry * p.consts('data.life')[0]));
+        if (g.teams && g.teams[0].mode === 'turns' && !g.players.includes(p)) p.keepLife = p.life;   // still waiting to come in
+      }
+      p.redLife = p.life; p.koT = 0; p.tagInv = 0; p.snapped = false;
       p.pos = [this.startPosX(sd, sl), 0]; p.vel = [0, 0]; p.facing = g.startPos ? g.startPos[sd].facing : (sd === 0 ? 1 : -1);
       p.gh = {}; p.nhb = []; p.targets = []; p.stateOwner = null; p.boundTo = null; p.hitPauseTime = 0; p.hist = []; p.dust = null;
       const kv = (p.c.consts['data.mugenweb.keepvar'] || [])[0], kept = kv >= 0 && this.roundNo > 1 ? p.vars[kv] : 0; p.vars.fill(0); if (kept) p.vars[kv] = kept; p.fvars.fill(0); p.comboCount = 0; p.juggleUsed = 0; p.overAlive = false; p.assert = new Set(); p.assertPrev = new Set();
