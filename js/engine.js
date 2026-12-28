@@ -228,7 +228,7 @@ export class Player {
     // A helper sent to a state nothing defines just sits there with no controllers (Ikemen: an empty state). Tag add-ons
     // do this on purpose (helper 90900 in Iron Man and Hawkeye); dropping it into state 0 would draw a second fighter.
     if (!sd && this.isHelper) { this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true; this.hitdef = null; this.physics = 'N'; this.vel = [0, 0]; return; }
-    if (!sd) { this.warn('missing state ' + no + ' (was in ' + this.stateNo + (this.stateOwner && this.stateOwner !== this ? ', running ' + this.stateOwner.c.name + "'s states" : '') + (this.gh && this.gh.attackerName ? ', hit by ' + this.gh.attackerName : '') + ')'); if (no !== 0) return this.enterState(0, {}); return; }
+    if (!sd) { this.warn('missing state ' + no + ' (was in ' + this.stateNo + (this.stateOwner && this.stateOwner !== this ? ', running ' + this.stateOwner.c.name + "'s states" : '') + (this.gh && this.gh.attackerName ? ', hit by ' + this.gh.attackerName : '') + ')'); if (no !== 0) { this.stateOwner = null; return this.enterState(0, { ctrl: true }); } return; }   // standing again, in control: nothing else would ever give it back
     this.prevStateNo = this.stateNo; this.stateNo = no; this.time = 0; this.persist.clear(); this.changed = true; this.fresh = true; this.lateChange = true;
     this.hitdef = null; this.moveContact = this.moveHit = this.moveGuarded = false; if (no < 5000 || no >= 6000) { /* keep targets within a state */ }
     // Ikemen keeps targets across state changes (a throw moves on to its next state and still holds its victim); only a
@@ -355,9 +355,16 @@ export class Player {
     if (holder && holder !== this && !this.isHelper && this.moveType === 'H' && (!this.g.players.includes(holder.root || holder) || (holder.ctrl && holder.moveType === 'I'))) {
       if ((this.heldLoose = (this.heldLoose || 0) + 1) > 120) {
         this.heldLoose = 0; this.stateOwner = null; this.boundTo = null; const gh = this.gh || (this.gh = {}); gh.fall = 1; gh.yaccel ||= this.consts('movement.yaccel')[0];
-        this.enterState(5050, {}); this.stateType = 'A'; this.moveType = 'H'; this.physics = 'N';
+        this.enterState(5050, {}); this.ctrl = false; this.stateType = 'A'; this.moveType = 'H'; this.physics = 'N';
       }
     } else this.heldLoose = 0;
+    // safety net: in a state that nothing defines for him any more (a lost custom state) nothing would ever run again and he
+    // would keep his velocity forever, so he falls instead
+    if (!this.isHelper && !this.getState(this.stateNo) && this.getState(5050)) {
+      this.warn('stuck in missing state ' + this.stateNo + ', falling'); this.stateOwner = null; this.boundTo = null;
+      const gh = this.gh || (this.gh = {}); gh.fall = 1; gh.yaccel ||= this.consts('movement.yaccel')[0];
+      this.enterState(5050, {}); this.ctrl = false; this.stateType = 'A'; this.moveType = 'H'; this.physics = 'N';
+    }
     this.posFreeze = false; this.widthOv = null;
     this.nhb = this.nhb.filter(n => --n.time > 0);
     this.hitOverrides = this.hitOverrides.filter(n => --n.time > 0);
