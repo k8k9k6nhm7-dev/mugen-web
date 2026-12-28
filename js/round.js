@@ -52,10 +52,10 @@ export class Round {
       if (g.teams && !g.players.includes(p)) { p.pos = [-1000, 0]; p.keepLife = p.keepLife || null; p.tagInv = 0; }
       const sd = g.teams ? p.side : i, sl = g.teams ? p.slot : 0;
       // super meter carries over between rounds, as in MUGEN / Ikemen; only a new match empties it
-      p.life = p.keepLife || p.consts('data.life')[0]; p.keepLife = null; if (this.roundNo === 1) p.power = 0; p.redLife = p.life; p.koT = 0; p.tagInv = 0;
+      p.life = p.keepLife || p.consts('data.life')[0]; p.keepLife = null; if (this.roundNo === 1) p.power = 0; p.redLife = p.life; p.koT = 0; p.tagInv = 0; p.snapped = false;
       p.pos = [this.startPosX(sd, sl), 0]; p.vel = [0, 0]; p.facing = g.startPos ? g.startPos[sd].facing : (sd === 0 ? 1 : -1);
       p.gh = {}; p.nhb = []; p.targets = []; p.stateOwner = null; p.boundTo = null; p.hitPauseTime = 0; p.hist = []; p.dust = null;
-      const kv = (p.consts('data.mugenweb.keepvar') || [])[0], kept = kv >= 0 && this.roundNo > 1 ? p.vars[kv] : 0; p.vars.fill(0); if (kept) p.vars[kv] = kept; p.fvars.fill(0); p.comboCount = 0; p.juggleUsed = 0; p.overAlive = false; p.assert = new Set(); p.assertPrev = new Set();
+      const kv = (p.c.consts['data.mugenweb.keepvar'] || [])[0], kept = kv >= 0 && this.roundNo > 1 ? p.vars[kv] : 0; p.vars.fill(0); if (kept) p.vars[kv] = kept; p.fvars.fill(0); p.comboCount = 0; p.juggleUsed = 0; p.overAlive = false; p.assert = new Set(); p.assertPrev = new Set();
       p.setState5900();
     });
   }
@@ -172,7 +172,7 @@ export class Round {
     const perfect = t => G[t].every(p => p.life >= mx(p));
     // Ikemen Options.Simul.LoseOnKO / Tag.LoseOnKO: one defeated member ends the round (Simul: only for human-controlled sides)
     const O = g.opts, lose = s => { const t = g.teams && g.teams[s]; if (!t || !O) return false; return (t.mode === 'simul' && O.simulLoseOnKO && !((g.aiLevels || [])[s] > 0)) || (t.mode === 'tag' && O.tagLoseOnKO); };
-    const ko = G.map((m, s) => (lose(s) ? m.some(p => p.life <= 0) : m.every(p => p.life <= 0)));
+    const ko = G.map((m, s) => (lose(s) ? m.some(p => p.life <= 0 && !p.snapped) : m.every(p => p.life <= 0)));
     for (const l of [0, 1]) if (ko[l] && perfect(l ^ 1)) this.winType[l ^ 1] = 'perfect';
     if (this.curTime === 0) {
       const r = G.map(g => Math.round(g.reduce((a, p) => a + Math.max(0, p.life), 0) / g.reduce((a, p) => a + mx(p), 0) * 1000));

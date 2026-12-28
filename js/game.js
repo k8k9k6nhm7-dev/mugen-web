@@ -1,4 +1,5 @@
 import { tickDust, drawDust, drawCaptives, drawCaptureSmoke, isCaptured } from './dust.js';
+import { drawStones } from './stones.js';
 import { tickMinions, dismissAll, minionInput, tintMinion, drawMinionBars } from './minion.js';
 // Game loop, rendering, and input.
 import { Player, T, KEY, EV } from './engine.js';
@@ -514,6 +515,7 @@ export class Game {
     }
     drawCaptureSmoke(this, ctx);
     drawMinionBars(this, ctx);
+    drawStones(this, ctx);
     for (const e of this.explods) if (e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.owner, 0, allFx);
     drawFx(this, ctx);
     for (const s of this.sparks) {

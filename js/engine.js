@@ -1,3 +1,4 @@
+import { snap } from './stones.js';
 import { disintegrate } from './dust.js';
 // Fight engine core: players, state machine, controllers, triggers, physics.
 import { compile, splitTop, truthy, num } from './expr.js';
@@ -446,7 +447,7 @@ const CTRL = {
   turn(p) { p.facing = -p.facing; },
   // Null with mugenweb.zoom (MUGEN-web extension; a plain Null elsewhere): everyone but this fighter and its targets
   // freezes and the view zooms in on them, for as long as the controller keeps firing
-  null(p, c) { if (c.params['mugenweb.zoom'] === undefined) return; p.assert.add('mugenweb.cinematic'); p.cineZoom = num(p.ev(c.params['mugenweb.zoom'])(p)); },
+  null(p, c) { if (c.params['mugenweb.snap'] !== undefined) snap(p); if (c.params['mugenweb.zoom'] === undefined) return; p.assert.add('mugenweb.cinematic'); p.cineZoom = num(p.ev(c.params['mugenweb.zoom'])(p)); },
   statetypeset(p, c) { const L = k => { const v = c.params[k]; return v ? v.trim()[0].toUpperCase() : null; }; if (L('statetype') && L('statetype') !== 'U') p.stateType = L('statetype'); if (L('movetype') && L('movetype') !== 'U') p.moveType = L('movetype'); if (L('physics') && L('physics') !== 'U') p.physics = L('physics'); },
   varset(p, c) { setVars(p, c, false); }, varadd(p, c) { setVars(p, c, true); },
   varrangeset(p, c) { const v = p.n(c, 'value'); const f = p.has(c, 'fvalue'); const a = p.n(c, 'first', 0), b = p.n(c, 'last', f ? 39 : 59); const arr = f ? p.fvars : p.vars; for (let i = a; i <= b; i++) arr[i] = f ? p.n(c, 'fvalue') : v; },
