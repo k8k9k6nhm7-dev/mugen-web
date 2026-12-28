@@ -1,4 +1,4 @@
-import { snap } from './stones.js';
+import { snap, dampen } from './stones.js';
 import { disintegrate } from './dust.js';
 // Fight engine core: players, state machine, controllers, triggers, physics.
 import { compile, splitTop, truthy, num } from './expr.js';
@@ -497,7 +497,7 @@ const CTRL = {
   nothitby(p, c) { addNhb(p, c, 'not'); }, hitby(p, c) { addNhb(p, c, 'only'); },
   targetstate(p, c) { const st = p.n(c, 'value'); for (const t of p.tgt(c)) { t.stateOwner = p; t.enterState(st, { keepTargets: true }); } },
   targetbind(p, c) { const v = p.vals(c, 'pos') || [0, 0]; p.bind = { x: num(v[0] ?? 0), y: num(v[1] ?? 0), t: p.n(c, 'time', 1) }; for (const t of p.tgt(c)) t.boundTo = { who: p, x: num(v[0] ?? 0), y: num(v[1] ?? 0), t: p.n(c, 'time', 1) }; },
-  targetlifeadd(p, c) { const a = p.n(c, 'value'); for (const t of p.tgt(c)) { const was = t.life; t.life = Math.max(t.assert.has('noko') || (p.has(c, 'kill') && !p.n(c, 'kill', 1)) ? 1 : 0, Math.min(t.consts('data.life')[0], t.life + a)); if (was > 0 && t.life <= 0 && p.n(c, 'mugenweb.disintegrate', 0)) disintegrate(t); } },
+  targetlifeadd(p, c) { const a = p.n(c, 'value'); for (const t of p.tgt(c)) { const was = t.life, hit = a < 0 && !p.n(c, 'mugenweb.disintegrate', 0) && (t.root || t) !== (p.root || p) ? -dampen(t, -a) : a; t.life = Math.max(t.assert.has('noko') || (p.has(c, 'kill') && !p.n(c, 'kill', 1)) ? 1 : 0, Math.min(t.consts('data.life')[0], t.life + hit)); if (was > 0 && t.life <= 0 && p.n(c, 'mugenweb.disintegrate', 0)) disintegrate(t); } },
   targetfacing(p, c) { const v = p.n(c, 'value'); for (const t of p.tgt(c)) t.facing = v > 0 ? p.facing : -p.facing; },
   targetveladd(p, c) { for (const t of p.tgt(c)) { if (p.has(c, 'x')) t.vel[0] += p.n(c, 'x'); if (p.has(c, 'y')) t.vel[1] += p.n(c, 'y'); } },
   targetvelset(p, c) { for (const t of p.tgt(c)) { if (p.has(c, 'x')) t.vel[0] = p.n(c, 'x'); if (p.has(c, 'y')) t.vel[1] = p.n(c, 'y'); } },

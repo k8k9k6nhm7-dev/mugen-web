@@ -4,6 +4,13 @@ import { disintegrate } from './dust.js';
 
 const COLOURS = ['#b45cff', '#3d8bff', '#ff3b3b', '#ff9a2e', '#ffe14a', '#3dff7a'];   // Power, Space, Reality, Soul, Mind, Time
 
+// `[Data] mugenweb.dampen = K`: the harder a single blow, the more of it is shaved off. damage d becomes d / (1 + d / K),
+// so a jab barely changes, a blow of K is halved, and nothing ever takes more than K at once.
+export function dampen(p, dmg) {
+  const k = (p.c.consts['data.mugenweb.dampen'] || [])[0];
+  return k > 0 && dmg > 0 ? Math.max(1, Math.round(dmg / (1 + dmg / k))) : dmg;
+}
+
 export function snap(p) {
   const g = p.g, side = (p.root || p).side;
   const all = g.teams ? g.teams[side ^ 1].members : g.players.filter(q => q.side !== side);

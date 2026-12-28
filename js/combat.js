@@ -1,3 +1,4 @@
+import { dampen } from './stones.js';
 import { MINION_ATTACK } from './minion.js';
 import { disintegrate } from './dust.js';
 // Hit detection and HitDef resolution.
@@ -117,7 +118,7 @@ export function applyHit(game, a, d, h, src, proj) {
     // Ikemen HitOverride keepstate (super armor): the hit lands (damage, pause, spark, sound, power) but the victim keeps his state and velocity
     const am = (a.attackMul || root.attackMul || [1])[0] * (root.minion ? MINION_ATTACK : 1), cd = d.customDefense || 1;
     const raw = h.damage[0] * a.consts('data.attack')[0] / 100 * am * 100 / (Math.max(1, d.consts('data.defence')[0]) * cd);
-    const dmg = raw > 0 ? Math.max(1, Math.round(raw)) : 0;
+    let dmg = raw > 0 ? Math.max(1, Math.round(raw)) : 0; if (!(h.execute >= 0)) dmg = dampen(d, dmg);
     if (d.life - dmg > 0 || (!h.kill && !d.assert.has('noko'))) {       // a killing blow goes through the armor and is handled as an ordinary hit below
       if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = a.targets.filter(t => t !== d); a.hitPauseTime = h.pausetime[0]; }
       else (a.projEvents ||= new Map()).set(src.id, { type: 'hit', tick: game.tickCount });
@@ -161,6 +162,7 @@ export function applyHit(game, a, d, h, src, proj) {
   const atkMul = a.consts('data.attack')[0] / 100 * am, defMul = 100 / (Math.max(1, d.consts('data.defence')[0]) * cd);
   const rawDmg = (guarded ? h.damage[1] : h.damage[0]) * atkMul * defMul;
   let dmg = Math.round(rawDmg); if (rawDmg > 0 && dmg < 1) dmg = 1;
+  if (!(h.execute >= 0)) dmg = dampen(d, dmg);
   if (!guarded) { a.hitCount = (a.hitCount || 0) + 1; a.uniqHitCount = (a.uniqHitCount || 0) + 1; }
   const kill = (guarded ? h.guardKill : h.kill) && !d.assert.has('noko');   // NoKO: per fighter here (Ikemen makes an old character's NoKO global)
   d.life = Math.max(kill ? 0 : 1, d.life - dmg);
