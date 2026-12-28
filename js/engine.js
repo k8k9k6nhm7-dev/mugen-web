@@ -19,7 +19,9 @@ const DEFAULT_CONSTS = {
 };
 
 // ------------------------------------------------------------ triggers
-const p2of = p => p.g.enemyOf(p);
+// Someone held in an opponent's custom state watches that opponent: those states test p2stateno to know when to let go, and the
+// nearest enemy can be somebody else in a team fight (which left the victim hanging in mid-air).
+const p2of = p => { const o = p.stateOwner; if (o && !p.isHelper) { const r = o.root || o; if (r.side !== p.side && p.g.players.includes(r)) return r; } return p.g.enemyOf(p); };
 const axisOf = (v, a) => (a === 'x' ? v[0] : a === 'y' ? v[1] : 0);
 // Ikemen canRecover(): fall.recover set and the fall has lasted fall.recovertime ticks
 export const canRecover = p => { const g = p.gh; return !!(g && g.fall && g.fallRecover !== 0 && (g.fallTime || 0) >= (g.fallRecoverTime ?? 4)); };
@@ -346,7 +348,15 @@ export class Player {
     if (this.moveType === 'H' && this.gh && this.gh.fall) this.gh.fallTime = (this.gh.fallTime || 0) + 1;
     // Ikemen shouldStartGuard(): holding back with an attack within guard distance enters the guard stance (state 120)
     if (!this.isHelper && this.ctrl && this.hitPauseTime <= 0 && (this.stateNo < 120 || this.stateNo >= 160) && this.stateType !== 'L' && (this.input & (this.facing === 1 ? 4 : 8)) && !this.assertPrev.has('nohardcodedkeys') && inGuardDist(this)) this.changeState(120);
-    if (this.hitPauseTime > 0) this.hitPauseTime--;
+    if (this.hitPauseTime > 0) this.hitPauseTime--; else if (this.armorInv > 0) this.armorInv--;
+    // safety net: still held although the holder has long been standing around again (its super was broken off) -> drop
+    const holder = this.stateOwner;
+    if (holder && holder !== this && !this.isHelper && this.moveType === 'H' && (!this.g.players.includes(holder.root || holder) || (holder.ctrl && holder.moveType === 'I'))) {
+      if ((this.heldLoose = (this.heldLoose || 0) + 1) > 120) {
+        this.heldLoose = 0; this.stateOwner = null; this.boundTo = null; const gh = this.gh || (this.gh = {}); gh.fall = 1; gh.yaccel ||= this.consts('movement.yaccel')[0];
+        this.enterState(5050, {}); this.stateType = 'A'; this.moveType = 'H'; this.physics = 'N';
+      }
+    } else this.heldLoose = 0;
     this.posFreeze = false; this.widthOv = null;
     this.nhb = this.nhb.filter(n => --n.time > 0);
     this.hitOverrides = this.hitOverrides.filter(n => --n.time > 0);
@@ -464,7 +474,7 @@ const CTRL = {
     const spec = (c.params.attr || 'SCA, AA, AP').split(',').map(x => x.trim().toUpperCase());
     const slot = p.n(c, 'slot', 0); p.hitOverrides = p.hitOverrides.filter(h => h.slot !== slot);
     if (p.n(c, 'time', 1) === 0) return;   // time = 0 switches that slot off (how a parry is reset)
-    p.hitOverrides.push({ slot, spec, stateno: p.n(c, 'stateno', -1), time: Math.max(1, p.n(c, 'time', 1)) + 1, forceair: p.n(c, 'forceair', 0), keepstate: p.n(c, 'keepstate', 0) });
+    p.hitOverrides.push({ slot, spec, stateno: p.n(c, 'stateno', -1), time: Math.max(1, p.n(c, 'time', 1)) + 1, forceair: p.n(c, 'forceair', 0), keepstate: p.n(c, 'keepstate', 0), iframes: p.n(c, 'mugenweb.iframes', 0) });
     p.hitOverrides.sort((x, y) => x.slot - y.slot);   // the lowest slot that matches wins
   },
   reversaldef(p, c) {

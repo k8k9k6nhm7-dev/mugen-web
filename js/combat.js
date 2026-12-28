@@ -26,6 +26,7 @@ function canHitState(h, d) {
   return false;
 }
 function isBlocked(d, h) {
+  if (d.armorInv > 0) return true;
   for (const n of d.nhb) {
     const m = attrMatch(h.attr, n.spec);
     if (n.kind === 'not' && m) return true;
@@ -94,7 +95,7 @@ export function resolveHits(game) {
     const other = hits.find(y => y.a === x.d && y.d === x.a);
     if (other && x.h.priority < other.h.priority) x.cancel = true;
   }
-  for (const x of hits) if (!x.cancel) applyHit(game, x.a, x.d, x.h);
+  for (const x of hits) if (!x.cancel && !(x.d.armorInv > 0 && !(x.h.execute >= 0))) applyHit(game, x.a, x.d, x.h);
 }
 
 // Ikemen char.go hitResultCheck (releaseAllBoundTargets): a fighter who gets hit lets go of whoever he is holding, who
@@ -123,6 +124,7 @@ export function applyHit(game, a, d, h, src, proj) {
       releaseHeld(game, d);
       d.hitPauseTime = h.pausetime[1];
       d.life = Math.max(1, d.life - dmg); d.lastHurt = game.tickCount;
+      if (ov.iframes > 0) d.armorInv = ov.iframes;   // extension: armour that can't be shredded by a multi-hit move or a crowd
       const gp = h.givepower[0] >= 0 ? h.givepower[0] : Math.floor(h.damage[0] * 0.7);
       root.power = Math.min(root.consts('data.power')[0], root.power + gp);
       d.power = Math.min(d.consts('data.power')[0], d.power + Math.floor(h.damage[0] * 0.3));
@@ -135,6 +137,7 @@ export function applyHit(game, a, d, h, src, proj) {
     // Ikemen char.go hitResultCheck: an overridden hit never makes the victim a target, so TargetState / TargetBind can't grab him
     if (!proj) { a.moveContact = 1; a.moveHit = 1; a.targets = a.targets.filter(t => t !== d); a.hitPauseTime = h.pausetime[0]; } d.hitPauseTime = h.pausetime[1];
     releaseHeld(game, d);
+    for (const q of game.chars()) if (q !== a && q.targets.includes(d)) q.targets = q.targets.filter(t => t !== d);   // whoever was holding him lets go
     d.stateOwner = null; d.boundTo = null;
     d.facing = src.pos[0] >= d.pos[0] ? 1 : -1; if (ov.stateno >= 0) d.enterState(ov.stateno, {}); return;   // no stateno: the hit is just ignored
   }
