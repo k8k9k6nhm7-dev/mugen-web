@@ -5,12 +5,14 @@ import { nums } from './motif.js';
 import { settings } from './settings.js';
 import { faceShot } from './lifebar.js';
 import { OptionsScreen } from './options.js';
-import { buildLadder, rampLevel, randomPool, rankOf, survivalFoes, bestStreak } from './arcade.js';
+import { buildLadder, rampLevel, randomPool, rankOf, survivalFoes, bossLadder, bestStreak } from './arcade.js';
 import { pickPerk, perkInfo } from './boss.js';
+import { Storyboard } from './storyboard.js';
 
 const MODES = [
   { key: 'arcade', label: 'ARCADE', title: 'ARCADE', both: false, cpu: true, arcade: true },
   { key: 'survival', label: 'SURVIVAL', title: 'SURVIVAL', both: false, cpu: true, arcade: true, survival: true },
+  { key: 'bossrush', label: 'BOSS RUSH', title: 'BOSS RUSH', both: false, cpu: true, arcade: true, bossrush: true },
   { key: 'versus', label: 'VS MODE', title: 'VERSUS MODE', both: true },
   { key: 'training', label: 'TRAINING', title: 'TRAINING', both: false },
   { key: 'watch', label: 'WATCH', title: 'WATCH MODE', both: false, watch: true },
@@ -116,15 +118,18 @@ export class FrontEnd {
   // ---- lifecycle
   sync() { const a = this.input.mask(0, true), b = this.input.mask(1, true); this.prev = [a, b, a | b]; this.hold = [0, 0, 0]; }
   open() { this.active = true; this.sync(); this.goTitle(); }
-  close() { this.active = false; this.stopBgm(); if (this.alarm) { this.alarm(); this.alarm = null; } }
+  close() { this.active = false; if (this.story) { if (this.story.sb) this.story.sb.dispose(); this.story = null; } this.stopBgm(); if (this.alarm) { this.alarm(); this.alarm = null; } }
   // ---- arcade (Ikemen: pick your side once, then fight down a ladder; lose and you get a countdown to continue)
   startArcade() {
     const mine = this.c[0].picks.map(p => ({ ...p })), foe = this.team[1];
     if (this.arc && this.arc.again) { this.arc.mine = mine; this.arc.again = false; }
     else {
       const survival = !!this.mode.survival, picks = mine.map(p => p.entry);
-      const ladder = survival ? [survivalFoes(this.getRoster(), picks, foe.n, 0, null)] : buildLadder(this.getRoster(), picks, foe.n);
-      this.arc = { survival, carry: null, i: 0, ladder, mine, team: this.team.map(t => ({ ...t })), continues: 0, wins: 0, started: performance.now() };
+      const bossrush = !!this.mode.bossrush;
+      const ladder = survival ? [survivalFoes(this.getRoster(), picks, foe.n, 0, null)] : (bossrush ? bossLadder : buildLadder)(this.getRoster(), picks, foe.n);
+      this.arc = { survival, bossrush, carry: null, i: 0, ladder, mine, team: this.team.map(t => ({ ...t })), continues: 0, wins: 0, started: performance.now() };
+      // arcade opens with the first fighter's own intro, when the character has one
+      if (!survival && !bossrush && this.playStory(mine[0].entry, 'intro', () => { this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus(); })) return;
     }
     this.arcadeMatch();
   }
@@ -145,7 +150,7 @@ export class FrontEnd {
   // arcade ramps along the ladder; survival starts two below the chosen level and climbs one every third win
   get arcadeLevel() {
     const a = this.arc, base = settings.d.arcade.level;
-    return !a ? null : a.survival ? Math.max(1, Math.min(8, base - 2 + Math.floor(a.wins / 3))) : rampLevel(base, a.i, a.ladder.length);
+    return !a ? null : a.survival ? Math.max(1, Math.min(8, base - 2 + Math.floor(a.wins / 3))) : a.bossrush ? base : rampLevel(base, a.i, a.ladder.length);
   }
   wake() { if (!this.active) { this.active = true; this.sync(); } }
   // called once the match (and its victory screen) is over
@@ -153,16 +158,53 @@ export class FrontEnd {
     const a = this.arc; this.wake();
     if (!a) { this.goTitle(); return; }
     if (a.survival && !won) { a.best = bestStreak(a.wins); this.goEnd('gameover'); return; }
-    if (!won) { this.goEnd('continue'); return; }
+    if (!won) { a.carry = null; this.goEnd('continue'); return; }          // a continue starts that fight at full health
     a.wins++; a.i++;
+    if (a.bossrush) a.carry = carry;
     if (a.survival) { a.carry = carry; a.ladder.push(survivalFoes(this.getRoster(), a.mine.map(p => p.entry), a.team[1].n, a.wins, a.ladder[a.i - 1][0])); }
-    if (a.i >= a.ladder.length) { this.goEnd('ending'); return; }
+    if (a.i >= a.ladder.length) {
+      a.time = Math.round((performance.now() - a.started) / 1000);
+      if (a.bossrush || !this.playStory(a.mine[0].entry, 'ending', () => this.goEnd('ending'))) this.goEnd('ending');
+      return;
+    }
     this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus();
   }
   goEnd(state) {
     this.sync(); this.state = state; this.t = 0; this.leaving = false; this.tapSkip = false; this.m.resetBG(this.m.victoryBG);
     this.stopBgm(); this.startFade(-1, 15); this.playBgm('title');
-    if (state === 'ending') this.arc.time = Math.round((performance.now() - this.arc.started) / 1000);
+  }
+  // ---- the character's own cutscenes. Any attack button, Start, Esc or a tap skips. False when there is none to play.
+  playStory(entry, kind, then) {
+    const st = entry && entry.ch.story; if (!st || !st[kind]) return false;
+    this.sync(); this.state = 'story'; this.t = 0; this.leaving = false; this.tapSkip = false; this.esc = false; this.fade = 0; this.fadeDir = 0; this.next = null;
+    this.stopBgm(); this.finish = 0;
+    const story = this.story = { sb: null, then };
+    Storyboard.load(st.files, st[kind], st.dir).catch(e => { console.warn(kind + ' storyboard', e); return null; }).then(sb => {
+      if (this.story !== story) { if (sb) sb.dispose(); return; }
+      if (sb) story.sb = sb; else this.endStory();
+    });
+    return true;
+  }
+  tickStory() {
+    const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true)) & BTN & ~15;
+    const skip = this.tapSkip || !!e || this.esc; this.tapSkip = false; this.esc = false;
+    const sb = this.story && this.story.sb; if (!sb) return;
+    if (skip && this.t >= 30) { this.endStory(); return; }
+    sb.tick();
+    if (sb.music) {
+      const m = sb.music.spec; sb.music = null; this.stopBgm();
+      if (m) { const a = new Audio(m.url); a.loop = m.loop; a.volume = Math.min(1, 0.5 * (this.audio.muted ? 0 : this.audio.volume / 0.6)); this.bgm = a; a.play().catch(() => {}); }
+    }
+    if (sb.done) this.endStory();
+  }
+  endStory() {
+    const s = this.story; if (!s) return; this.story = null;
+    this.stopBgm(); if (s.sb) s.sb.dispose();
+    s.then();
+  }
+  drawStory(ctx) {
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, this.m.W, this.m.H);
+    if (this.story && this.story.sb) this.story.sb.draw(ctx, this.m.W, this.m.H);
   }
   // continue: back to the select screen for your side only; the opponent you lost to is waiting
   continueArcade() {
@@ -199,7 +241,7 @@ export class FrontEnd {
       const lead = a.mine[0], im = this.portrait(lead.entry, 1, lead.pal) || this.portrait(lead.entry, 0, lead.pal) || this.faceShot(lead.entry);
       if (im) { const s = Math.min(200 * k / im.width, 190 * k / im.height); ctx.drawImage(im, mid - im.width * s / 2, 100 * k, im.width * s, im.height * s); }
       say(font, a.mine.map(p => p.entry.name).join(' + '), 325, 0.8);
-      say(font, 'ARCADE CLEARED', 355, 0.8);
+      say(font, a && a.bossrush ? 'BOSS RUSH CLEARED' : 'ARCADE CLEARED', 355, 0.8);
       say(font, 'WINS ' + a.wins + '   CONTINUES ' + a.continues + '   TIME ' + Math.floor(a.time / 60) + ':' + String(a.time % 60).padStart(2, '0'), 390, 0.65);
     }
   }
@@ -267,7 +309,7 @@ export class FrontEnd {
     ctx.restore();
     m.drawBG(ctx, m.victoryBG, 1);
   }
-  goTitle() { this.arc = null; this.state = 'title'; this.t = 0; this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); this.playBgm('title'); }
+  goTitle() { if (this.story) { if (this.story.sb) this.story.sb.dispose(); this.story = null; } this.arc = null; this.state = 'title'; this.t = 0; this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); this.playBgm('title'); }
   goSelect(mode) {
     this.startArm = [false, false];
     this.sync(); this.mode = mode; this.state = 'select'; this.t = 0; this.m.resetBG(this.m.selectBG);
@@ -282,7 +324,7 @@ export class FrontEnd {
   // versus screen (Ikemen start.f_selectVersus): fade in, show both portraits and names for V.time ticks, any human button skips
   goVersus() {
     const a = this.arc;
-    if (this.mode && this.mode.arcade && a && !a.warned && (a.perk || (a.survival ? rankOf(a.ladder[a.i][0]) === 3 : a.ladder.length > 1 && a.i === a.ladder.length - 1))) { this.goWarning(); return; }
+    if (this.mode && this.mode.arcade && a && !a.warned && (a.perk || (a.survival ? rankOf(a.ladder[a.i][0]) === 3 : (a.bossrush || a.ladder.length > 1) && a.i === a.ladder.length - 1))) { this.goWarning(); return; }
     this.sync(); this.state = 'versus'; this.t = -this.V.fadeIn; this.matchNo++; this.leaving = false; this.m.resetBG(this.m.versusBG);
     this.stopBgm(); this.startFade(-1, this.V.fadeIn); this.playBgm('vs');
   }
@@ -413,7 +455,7 @@ export class FrontEnd {
     if (this.fadeDir) { this.fade += this.fadeDir / this.fadeLen; if (this.fadeDir < 0 && this.fade <= 0) { this.fade = 0; this.fadeDir = 0; } if (this.fadeDir > 0 && this.fade >= 1) { this.fade = 1; this.fadeDir = 0; const nx = this.next; this.next = null; if (nx) nx(); } }
     this.m.tickRunners();
     if (this.state === 'options') { this.m.tickBG(this.m.titleBG); this.opt.tick(); if (this.esc) { this.esc = false; this.back(); } }
-    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else if (this.state === 'warning') this.tickWarning(); else if (this.state === 'continue' || this.state === 'gameover' || this.state === 'ending') this.tickEnd(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
+    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else if (this.state === 'warning') this.tickWarning(); else if (this.state === 'story') this.tickStory(); else if (this.state === 'continue' || this.state === 'gameover' || this.state === 'ending') this.tickEnd(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
   }
   tickTitle() {
     const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
@@ -542,7 +584,7 @@ export class FrontEnd {
   // pointer: coordinates already in motif space
   tap(x, y) {
     if (!this.active || this.fadeDir > 0) return;
-    if (['versus', 'warning', 'victory', 'continue', 'gameover', 'ending'].includes(this.state)) { this.tapSkip = true; return; }
+    if (['story', 'versus', 'warning', 'victory', 'continue', 'gameover', 'ending'].includes(this.state)) { this.tapSkip = true; return; }
     if (this.state === 'options') { this.opt.tap(x, y); return; }
     if (this.state === 'title') {
       const mn = this.menu;
@@ -574,7 +616,7 @@ export class FrontEnd {
   draw(ctx, w, h) {
     const m = this.m; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.scale(w / m.W, h / m.H); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     const clr = this.state === 'title' ? m.titleClear : this.state === 'versus' ? m.versusClear : this.state === 'select' ? m.selectClear : m.victoryClear; ctx.fillStyle = `rgb(${clr[0] | 0},${clr[1] | 0},${clr[2] | 0})`; ctx.fillRect(0, 0, m.W, m.H);
-    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else if (this.state === 'select') this.drawSelect(ctx); else if (this.state === 'warning') this.drawWarning(ctx); else this.drawEnd(ctx);
+    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else if (this.state === 'select') this.drawSelect(ctx); else if (this.state === 'warning') this.drawWarning(ctx); else if (this.state === 'story') this.drawStory(ctx); else this.drawEnd(ctx);
     if (this.fade > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(1, this.fade)})`; ctx.fillRect(0, 0, m.W, m.H); }
     ctx.restore();
   }

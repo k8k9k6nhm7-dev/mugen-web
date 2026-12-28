@@ -24,6 +24,9 @@ export async function loadCharacter(files, defKey, commonText) {
   ch.mugen1 = /^\s*1\./.test(iniGet(ini, 'Info', 'mugenversion') || '');
   // [Quotes] victoryN = "text" (N 0..99), picked by the VictoryQuote controller
   ch.quotes = new Map();
+  // [Arcade] intro / ending storyboards: only the paths here, they are read when arcade mode plays them
+  const sbPath = k => String(iniGet(ini, 'Arcade', k) || '').trim().replace(/^"|"$/g, '');
+  ch.story = { files, dir: dir.replace(/\/$/, ''), intro: sbPath('intro.storyboard'), ending: sbPath('ending.storyboard') };
   // MUGEN characters usually keep [Quotes] in one of their CNS files rather than in the .def, so both are read
   const addQuotes = sections => { for (const s of sections) if (s.name.toLowerCase() === 'quotes') for (const l of s.lines) { const m = /^victory(\d+)$/i.exec(l.key || ''); const t = m && String(l.value).trim().replace(/^"|"$/g, '').replace(/\\n/g, '\n'); if (t && !ch.quotes.has(+m[1])) ch.quotes.set(+m[1], t); } };
   addQuotes(ini);

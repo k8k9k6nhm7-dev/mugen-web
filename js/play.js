@@ -339,6 +339,8 @@ async function addMotif(files) {
     const okey = mode.arcade ? 'arcade' : mode.key === 'versus' ? 'vs' : mode.key; game.opts = settings.matchOpts(okey);
     if (game.opts && mode.arcade) { game.opts.level = fe.arcadeLevel; game.opts.boss = fe.arc && fe.arc.perk; }
     // survival: single rounds, and your side starts with the health it had left
+    // boss rush: the same single rounds and carried health (but you can continue)
+    if (game.opts && mode.bossrush) Object.assign(game.opts, { bossrush: true, rounds: [1, 1], draws: 0, carry: fe.arc && fe.arc.carry });
     if (game.opts && mode.survival) Object.assign(game.opts, { survival: true, rounds: [1, 1], draws: 0, carry: fe.arc && fe.arc.carry });
     if (game.opts) $('ailv').value = String(game.opts.level);
     if (stg && stg !== currentStage) { try { await game.setStage(stg.files, stg.defKey); currentStage = stg; } catch (x) { console.error(x); } }
@@ -472,7 +474,7 @@ game.onMatchEnd = R => {
   $('log').textContent = res + ' (' + w[0] + '-' + w[1] + ').' + (fe ? '' : ' Press Restart match to play again.');
   if (fe) setTimeout(() => {
     if (!R.done || fe.active) return;
-    const mode = game.opts && game.opts.mode, arcade = mode === 'arcade' && fe.arc, carry = arcade && game.opts.survival ? survivalCarry(R) : null, then = arcade ? () => fe.arcadeAfter(mw === 0, carry) : null, t = mw >= 0 && game.teams ? game.teams[mw] : null;
+    const mode = game.opts && game.opts.mode, arcade = mode === 'arcade' && fe.arc, carry = arcade && (game.opts.survival || game.opts.bossrush) ? survivalCarry(R) : null, then = arcade ? () => fe.arcadeAfter(mw === 0, carry) : null, t = mw >= 0 && game.teams ? game.teams[mw] : null;
     const wp = t ? t.members[t.idx] || t.members[0] : game.players.find(q => q.side === mw), chosen = mw >= 0 && fe.c && fe.c[mw] && fe.c[mw].picks[t ? t.idx : 0];   // no fe.c until the select screen has been opened
     const pick = chosen && wp && chosen.entry.ch === wp.c ? chosen : null;
     // a match started without the select screen (files loaded straight in) has no pick: show the winner anyway

@@ -64,6 +64,20 @@ export function survivalFoes(roster, mine, size, wins, last, rnd = Math.random) 
   while (team.length < size) { const rest = fresh(others).filter(e => !team.includes(e)); team.push(pick(rest.length ? rest : others)); }
   return team;
 }
+// ---- boss rush: every Boss-ranked character once, in a random order (your own are left out while there are others).
+// With a team, the rest of the side comes from the other bosses first. No bosses at all: one random character stands in.
+export function bossLadder(roster, mine, size = 1, rnd = Math.random) {
+  if (!roster.length) return [];
+  const bosses = roster.filter(e => rankOf(e) === 3), others = bosses.filter(e => !mine.includes(e));
+  let leads = shuffle((others.length ? others : bosses).slice(), rnd);
+  if (!leads.length) { const rest = roster.filter(e => !mine.includes(e)), from = rest.length ? rest : roster; leads = [from[Math.floor(rnd() * from.length)]]; }
+  const fill = randomPool(roster);
+  return leads.map(lead => {
+    const team = [lead, ...shuffle(bosses.filter(e => e !== lead && !mine.includes(e)), rnd)].slice(0, size);
+    while (team.length < size) { const spare = fill.filter(e => !team.includes(e)), from = spare.length ? spare : fill; team.push(from[Math.floor(rnd() * from.length)]); }
+    return team;
+  });
+}
 export function bestStreak(wins) {
   let best = 0;
   try { best = +localStorage.getItem('mugenweb.survival.best') || 0; if (wins > best) localStorage.setItem('mugenweb.survival.best', String(wins)); } catch { /* storage blocked */ }
