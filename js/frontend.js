@@ -5,8 +5,10 @@ import { nums } from './motif.js';
 import { settings } from './settings.js';
 import { faceShot } from './lifebar.js';
 import { OptionsScreen } from './options.js';
+import { buildLadder, rampLevel, randomPool } from './arcade.js';
 
 const MODES = [
+  { key: 'arcade', label: 'ARCADE', title: 'ARCADE', both: false, cpu: true, arcade: true },
   { key: 'versus', label: 'VS MODE', title: 'VERSUS MODE', both: true },
   { key: 'training', label: 'TRAINING', title: 'TRAINING', both: false },
   { key: 'watch', label: 'WATCH', title: 'WATCH MODE', both: false, watch: true },
@@ -113,6 +115,85 @@ export class FrontEnd {
   sync() { const a = this.input.mask(0, true), b = this.input.mask(1, true); this.prev = [a, b, a | b]; this.hold = [0, 0, 0]; }
   open() { this.active = true; this.sync(); this.goTitle(); }
   close() { this.active = false; this.stopBgm(); }
+  // ---- arcade (Ikemen: pick your side once, then fight down a ladder; lose and you get a countdown to continue)
+  startArcade() {
+    const mine = this.c[0].picks.map(p => ({ ...p })), foe = this.team[1];
+    if (this.arc && this.arc.again) { this.arc.mine = mine; this.arc.again = false; }
+    else {
+      const ladder = buildLadder(this.getRoster(), mine.map(p => p.entry), foe.n);
+      this.arc = { i: 0, ladder, mine, team: this.team.map(t => ({ ...t })), continues: 0, wins: 0, started: performance.now() };
+    }
+    this.arcadeMatch();
+  }
+  // fill in both sides for the current rung of the ladder
+  arcadeMatch() {
+    const a = this.arc, foes = a.ladder[a.i];
+    this.team = a.team.map(t => ({ ...t }));
+    this.c[0].picks = a.mine.map(p => ({ ...p }));
+    this.c[1].picks = foes.map((entry, k) => { const same = a.mine.find(p => p.entry === entry); return { entry, pal: pickPal(entry.ch, 1 + (k && foes.indexOf(entry) < k ? k : 0), same ? same.pal : -1) }; });
+    for (const c of this.c) { c.done = true; c.pick = c.picks[c.picks.length - 1].entry; c.pal = c.picks[0].pal; }
+    const st = this.getStages ? this.getStages() : [];
+    this.stageEntry = st.length ? st[Math.floor(Math.random() * st.length)] : null;
+    this.matchNo = a.i; this.stg = null; this.finish = 28;
+  }
+  get arcadeLevel() { return this.arc ? rampLevel(settings.d.arcade.level, this.arc.i, this.arc.ladder.length) : null; }
+  wake() { if (!this.active) { this.active = true; this.sync(); } }
+  // called once the match (and its victory screen) is over
+  arcadeAfter(won) {
+    const a = this.arc; this.wake();
+    if (!a) { this.goTitle(); return; }
+    if (!won) { this.goEnd('continue'); return; }
+    a.wins++; a.i++;
+    if (a.i >= a.ladder.length) { this.goEnd('ending'); return; }
+    this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus();
+  }
+  goEnd(state) {
+    this.sync(); this.state = state; this.t = 0; this.leaving = false; this.tapSkip = false; this.m.resetBG(this.m.victoryBG);
+    this.stopBgm(); this.startFade(-1, 15); this.playBgm('title');
+    if (state === 'ending') this.arc.time = Math.round((performance.now() - this.arc.started) / 1000);
+  }
+  // continue: back to the select screen for your side only; the opponent you lost to is waiting
+  continueArcade() {
+    const a = this.arc; a.continues++; a.again = true;
+    this.goSelect(this.mode);
+    this.tm.forEach((x, i) => { x.done = true; }); this.team = a.team.map(t => ({ ...t }));
+  }
+  tickEnd() {
+    this.m.tickBG(this.m.victoryBG);
+    const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true)) & BTN & ~15;
+    const skip = this.tapSkip || !!e; this.tapSkip = false;
+    const esc = this.esc; this.esc = false;
+    if (this.leaving) return;
+    const leave = then => { this.leaving = true; this.startFade(1, 15, then); };
+    if (this.state === 'continue') {
+      if (esc || this.t >= 600) { leave(() => this.goEnd('gameover')); return; }
+      if (skip && this.t >= 30) { this.snd(this.menu.done); leave(() => this.continueArcade()); }
+    } else if (this.t >= (this.state === 'ending' ? 1200 : 240) || ((skip || esc) && this.t >= 60)) leave(() => this.goTitle());
+  }
+  drawEnd(ctx) {
+    const m = this.m, a = this.arc; m.drawBG(ctx, m.victoryBG, 0);
+    ctx.save(); ctx.fillStyle = 'rgba(0,0,0,.66)'; ctx.fillRect(0, 0, m.W, m.H); ctx.restore();
+    const k = m.W / 640, mid = m.W / 2, font = this.menu.font, big = this.menu.act;
+    const say = (spec, text, y, size = 1) => {
+      const fnt = m.fonts.get(spec[0]), has = c => c === ' ' || (fnt && fnt.glyphs && (fnt.glyphs.has(c.charCodeAt(0)) || fnt.glyphs.has(c.toUpperCase().charCodeAt(0))));
+      if ([...text].every(has)) { m.font(ctx, [spec[0], spec[1], 0, ...spec.slice(3)], text, mid, y * k, size, size); return; }
+      // screenpack menu fonts often have no digits or punctuation: those lines are drawn plain
+      ctx.save(); ctx.font = 'bold ' + Math.round(30 * size * k) + 'px sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 5 * k; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff';
+      ctx.strokeText(text, mid, y * k); ctx.fillText(text, mid, y * k); ctx.restore();
+    };
+    if (this.state === 'continue') {
+      say(big, 'CONTINUE?', 170); say(big, String(Math.max(0, 9 - Math.floor(this.t / 60))), 260, 1.8);
+      say(font, document.body.classList.contains('touch') ? 'TAP TO CONTINUE' : 'PRESS A BUTTON', 340, 0.7);
+    } else if (this.state === 'gameover') say(big, 'GAME OVER', 250, 1.4);
+    else if (a) {
+      say(big, 'CONGRATULATIONS', 80);
+      const lead = a.mine[0], im = this.portrait(lead.entry, 1, lead.pal) || this.portrait(lead.entry, 0, lead.pal) || this.faceShot(lead.entry);
+      if (im) { const s = Math.min(200 * k / im.width, 190 * k / im.height); ctx.drawImage(im, mid - im.width * s / 2, 100 * k, im.width * s, im.height * s); }
+      say(font, a.mine.map(p => p.entry.name).join(' + '), 325, 0.8);
+      say(font, 'ARCADE CLEARED', 355, 0.8);
+      say(font, 'WINS ' + a.wins + '   CONTINUES ' + a.continues + '   TIME ' + Math.floor(a.time / 60) + ':' + String(a.time % 60).padStart(2, '0'), 390, 0.65);
+    }
+  }
   // victory screen after a match: info = { entry, pal, name, quote }. Any button skips; then back to the title.
   openVictory(info) {
     this.active = true; this.sync(); this.vic = info; this.state = 'victory'; this.t = -this.VC.fadeIn; this.leaving = false; this.m.resetBG(this.m.victoryBG);
@@ -123,7 +204,7 @@ export class FrontEnd {
     const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
     this.esc = false; const skip = this.tapSkip; this.tapSkip = false;
     if (this.leaving) return;
-    if (this.t >= this.VC.time || (this.t >= 20 && (skip || (e & (BTN & ~15))))) { this.leaving = true; this.startFade(1, this.VC.fadeOut, () => this.goTitle()); }
+    if (this.t >= this.VC.time || (this.t >= 20 && (skip || (e & (BTN & ~15))))) { this.leaving = true; this.startFade(1, this.VC.fadeOut, this.vic && this.vic.then ? this.vic.then : () => this.goTitle()); }
   }
   // word wrap to a pixel width in motif units
   wrap(spec, text, maxW, sx) {
@@ -177,7 +258,7 @@ export class FrontEnd {
     ctx.restore();
     m.drawBG(ctx, m.victoryBG, 1);
   }
-  goTitle() { this.state = 'title'; this.t = 0; this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); this.playBgm('title'); }
+  goTitle() { this.arc = null; this.state = 'title'; this.t = 0; this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); this.playBgm('title'); }
   goSelect(mode) {
     this.startArm = [false, false];
     this.sync(); this.mode = mode; this.state = 'select'; this.t = 0; this.m.resetBG(this.m.selectBG);
@@ -221,7 +302,7 @@ export class FrontEnd {
   // the characters, then one Random cell right after the last of them
   slots() { const r = this.getRoster(); const n = this.S.rows * this.S.cols; return Array.from({ length: n }, (_, i) => r[i] || (i === r.length && r.length ? RANDOM : null)); }
   // the entry shown for a cell: a Random cell cycles through the roster like Ikemen's random portrait
-  shown(e) { if (!e || !e.random) return e; const r = this.getRoster(); return r.length ? r[Math.floor(this.t / Math.max(1, this.S.random.switch)) % r.length] : null; }
+  shown(e) { if (!e || !e.random) return e; const r = randomPool(this.getRoster()); return r.length ? r[Math.floor(this.t / Math.max(1, this.S.random.switch)) % r.length] : null; }
   cellXY(col, row) { const S = this.S; return [S.pos[0] + col * (S.size[0] + S.spacing[0]), S.pos[1] + row * (S.size[1] + S.spacing[1])]; }
   portrait(entry, no, pal = 1) {
     let m = this.pimg.get(entry); if (!m) this.pimg.set(entry, m = new Map());
@@ -276,7 +357,7 @@ export class FrontEnd {
     if (this.fadeDir) { this.fade += this.fadeDir / this.fadeLen; if (this.fadeDir < 0 && this.fade <= 0) { this.fade = 0; this.fadeDir = 0; } if (this.fadeDir > 0 && this.fade >= 1) { this.fade = 1; this.fadeDir = 0; const nx = this.next; this.next = null; if (nx) nx(); } }
     this.m.tickRunners();
     if (this.state === 'options') { this.m.tickBG(this.m.titleBG); this.opt.tick(); if (this.esc) { this.esc = false; this.back(); } }
-    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
+    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else if (this.state === 'continue' || this.state === 'gameover' || this.state === 'ending') this.tickEnd(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
   }
   tickTitle() {
     const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
@@ -291,6 +372,7 @@ export class FrontEnd {
   back() {
     if (this.state === 'options') { if (this.opt.back()) return; this.snd(this.menu.cancel); this.startFade(1, this.fadeLen, () => this.goTitle()); return; }
     if (this.state === 'select') {
+      if (this.arc && this.arc.again) { this.snd(this.S.cancelSnd); this.startFade(1, this.S.fadeOut, () => this.goEnd('gameover')); return; }
       if (this.stg) { if (this.stg.done) return; this.stg = null; this.c[1].done = false; this.c[1].pick = null; this.snd(this.S.cancelSnd); return; }
       if (this.tm && !this.tm.every(x => x.done)) {
         const k = this.tm[1].done ? 1 : this.tm[0].done ? 0 : -1;
@@ -316,6 +398,7 @@ export class FrontEnd {
     const drive = i => (solo ? (i === 0 || this.c[0].done ? e0 | e1 : 0) : i === 0 ? e0 : e1);
     for (let i = 0; i < 2; i++) {
       const c = this.c[i]; if (c.done) continue;
+      if (i === 1 && this.mode.arcade) continue;
       if (solo && i === 1 && !this.c[0].done) continue;
       const e = drive(i);
       if (i === 1 && solo && this.justDone) { this.justDone = false; continue; }
@@ -354,14 +437,15 @@ export class FrontEnd {
   }
   confirm(i, slots, palBtn = 0) {
     const c = this.c[i]; let entry = slots[c.row * this.S.cols + c.col]; if (!entry) return;
-    if (entry.random) { const r = this.getRoster(); if (!r.length) return; entry = r[Math.floor(Math.random() * r.length)]; }
+    if (entry.random) { const r = randomPool(this.getRoster()); if (!r.length) return; entry = r[Math.floor(Math.random() * r.length)]; }
     const used = [...this.c[0].picks, ...this.c[1].picks].filter(x => x.entry === entry).map(x => x.pal).pop();
     const pal = pickPal(entry.ch, palBtn, used === undefined ? -1 : used);
     c.picks.push({ entry, pal, col: c.col, row: c.row }); c.pick = entry; c.pal = c.picks[0].pal; this.snd(this.S.p[i].doneSnd);
     if (c.picks.length < this.team[i].n) { c.pick = null; return; }
     c.done = true; c.pick = c.picks[c.picks.length - 1].entry;
     if (i === 0) this.justDone = true;
-    if (this.c[0].done && this.c[1].done) this.afterPicks();
+    if (this.mode.arcade) { if (this.c[0].done) this.startArcade(); }
+    else if (this.c[0].done && this.c[1].done) this.afterPicks();
   }
   // both characters chosen: stage select if any stages are loaded (Ikemen start.f_stageMenu), else straight to the fight
   afterPicks() {
@@ -402,7 +486,7 @@ export class FrontEnd {
   // pointer: coordinates already in motif space
   tap(x, y) {
     if (!this.active || this.fadeDir > 0) return;
-    if (this.state === 'versus' || this.state === 'victory') { this.tapSkip = true; return; }
+    if (['versus', 'victory', 'continue', 'gameover', 'ending'].includes(this.state)) { this.tapSkip = true; return; }
     if (this.state === 'options') { this.opt.tap(x, y); return; }
     if (this.state === 'title') {
       const mn = this.menu;
@@ -423,7 +507,7 @@ export class FrontEnd {
     for (let r = 0; r < S.rows; r++) for (let q = 0; q < S.cols; q++) {
       const [cx, cy] = this.cellXY(q, r);
       if (x >= cx && x < cx + S.size[0] && y >= cy && y < cy + S.size[1]) {
-        const i = this.c[0].done ? 1 : 0; if (this.c[i].done) return;
+        const i = this.c[0].done && !this.mode.arcade ? 1 : 0; if (this.c[i].done) return;
         const c = this.c[i];
         if (c.col === q && c.row === r) this.confirm(i, slots); else { c.col = q; c.row = r; this.snd(S.p[i].moveSnd); }
       }
@@ -433,8 +517,8 @@ export class FrontEnd {
   // ---- drawing
   draw(ctx, w, h) {
     const m = this.m; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.scale(w / m.W, h / m.H); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    const clr = this.state === 'title' ? m.titleClear : this.state === 'versus' ? m.versusClear : this.state === 'victory' ? m.victoryClear : m.selectClear; ctx.fillStyle = `rgb(${clr[0] | 0},${clr[1] | 0},${clr[2] | 0})`; ctx.fillRect(0, 0, m.W, m.H);
-    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else this.drawSelect(ctx);
+    const clr = this.state === 'title' ? m.titleClear : this.state === 'versus' ? m.versusClear : this.state === 'select' ? m.selectClear : m.victoryClear; ctx.fillStyle = `rgb(${clr[0] | 0},${clr[1] | 0},${clr[2] | 0})`; ctx.fillRect(0, 0, m.W, m.H);
+    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else if (this.state === 'select') this.drawSelect(ctx); else this.drawEnd(ctx);
     if (this.fade > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(1, this.fade)})`; ctx.fillRect(0, 0, m.W, m.H); }
     ctx.restore();
   }
@@ -529,6 +613,7 @@ export class FrontEnd {
     for (let i = 0; i < 2; i++) {
       const c = this.c[i], P = S.p[i], hov = slots[c.row * S.cols + c.col], e = this.shown(c.pick || hov); if (!e) continue;
       if (this.tm && !this.tm.every(x => x.done)) continue;
+      if (i === 1 && this.mode.arcade) continue;
       const im = this.portrait(e, P.face[1], c.pick ? c.pal : 1);
       if (im) {
         const k = this.resFix(e);
@@ -558,7 +643,7 @@ export class FrontEnd {
     const teamPhase = this.tm && !this.tm.every(x => x.done);
     for (let i = 0; i < 2 && !teamPhase; i++) {
       const c = this.c[i], P = S.p[i], [x, y] = this.cellXY(c.col, c.row);
-      if (solo(this, i)) continue;
+      if (solo(this, i) || (i === 1 && this.mode.arcade)) continue;
       if (P.done[0] >= 0) for (const pk of c.picks) { const [px, py] = this.cellXY(pk.col, pk.row); m.sprite(ctx, P.done[0], P.done[1], px + P.doneOff[0], py + P.doneOff[1], { sx: P.doneScale[0], sy: P.doneScale[1] }); }
       if (!c.done && P.act >= 0) m.anim(ctx, 'cur' + i, P.act, x, y, { sx: P.actScale[0], sy: P.actScale[1] });
     }
@@ -566,7 +651,7 @@ export class FrontEnd {
     m.drawBG(ctx, m.selectBG, 1);
     if (this.stg) this.drawStage(ctx);
     if (!this.stg && !teamPhase) m.font(ctx, [2, 0, 0], (document.body.classList.contains('touch') ? 'TAP TWICE = PICK   A B C X Y Z = COLOR   BACK = BACK' : 'A B C X Y Z = COLOR 1-6   (HOLD START: 7-12)   ESC = BACK'), m.W / 2, m.H - 20);
-    if (this.mode && !this.mode.both) { const msg = this.c[0].done ? (this.mode.watch ? 'PLAYER 2 (CPU)' : 'PLAYER 2 (DUMMY)') : this.mode.watch ? 'PLAYER 1 (CPU)' : 'PLAYER 1'; m.font(ctx, S.title.font, msg, m.W / 2, S.pos[1] - 12); }
+    if (this.mode && !this.mode.both && !this.mode.arcade) { const msg = this.c[0].done ? (this.mode.watch ? 'PLAYER 2 (CPU)' : 'PLAYER 2 (DUMMY)') : this.mode.watch ? 'PLAYER 1 (CPU)' : 'PLAYER 1'; m.font(ctx, S.title.font, msg, m.W / 2, S.pos[1] - 12); }
   }
 }
 // in training mode the dummy's cursor stays hidden until player 1 has chosen

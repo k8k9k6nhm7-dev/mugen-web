@@ -9,6 +9,7 @@ import { cpuInput } from './ai.js';
 import { dismissAll } from './minion.js';
 import { createTouchUI } from './touch.js';
 import { settings } from './settings.js';
+import { RANKS, autoRank, chosenRank, setRank } from './arcade.js';
 
 const $ = id => document.getElementById(id);
 const game = new Game($('cv'));
@@ -58,16 +59,68 @@ function startTeams(sel) {
 window.mugenTeams = startTeams;
 window.mugenAdd = addFromFiles;
 
+// ---- loading screen: while anything is being read the game is covered, silent and standing still, and the file-by-file
+// messages stay hidden. Only what failed is reported afterwards.
+let loading = null;
+const nextPaint = () => new Promise(r => { const t = setTimeout(r, 150); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(); })); });   // hidden tabs have no frames
+async function withLoading(task) {
+  if (loading) return task(loading);
+  const L = loading = { total: 0, done: 0, shown: 0, t: 0, since: performance.now() };
+  const wasMuted = game.audio.muted; game.audio.setMuted(true); game.audio.stopAllOwners();
+  $('log').style.visibility = 'hidden'; touch.closeSheet();
+  await nextPaint();
+  try { return await task(L); }
+  finally {
+    const left = 600 - (performance.now() - L.since); if (left > 0) await new Promise(r => setTimeout(r, left));   // no one-frame flash
+    game.audio.stopAllOwners(); game.audio.setMuted(wasMuted); $('log').style.visibility = '';
+    loading = null; input.clearKeys();
+    if (fe && fe.active) { fe.sync(); if (fe.bgm) fe.bgm.play().catch(() => {}); }
+  }
+}
+// one picked file or folder behind the loading screen; the log only says something if it failed
+const loadUI = task => withLoading(async L => {
+  L.total++;
+  try { await task(); $('log').textContent = ''; } catch (x) { $('log').textContent = 'Error: ' + x.message; console.error(x); }
+  L.done++;
+});
+// drawn in the MUGEN manner: the screenpack's own background and font when one is loaded
+function drawLoading() {
+  const L = loading, ctx = game.ctx || cv.getContext('2d'), W = 640, H = 480, m = fe && fe.m;
+  L.t++;
+  L.shown = Math.max(L.shown, Math.min(0.97, L.total ? L.done / L.total : 0), Math.min(0.9, L.shown + (0.9 - L.shown) * 0.006));
+  ctx.save(); ctx.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#05061a'; ctx.fillRect(0, 0, W, H);
+  if (m) {
+    ctx.save(); ctx.scale(W / m.W, H / m.H); m.tickBG(m.titleBG); m.drawBG(ctx, m.titleBG, 0); ctx.restore();
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, W, H);
+  } else {
+    const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#04051a'); g.addColorStop(0.55, '#1a2470'); g.addColorStop(1, '#04051a');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(120,150,255,0.08)';
+    for (let x = -H + (L.t % 80); x < W; x += 80) { ctx.beginPath(); ctx.moveTo(x, H); ctx.lineTo(x + 36, H); ctx.lineTo(x + 36 + H, 0); ctx.lineTo(x + H, 0); ctx.fill(); }
+  }
+  for (const y of [150, 330]) { ctx.fillStyle = '#d9a521'; ctx.fillRect(0, y, W, 3); ctx.fillStyle = '#fff2b0'; ctx.fillRect(0, y, W, 1); }
+  if (m) { ctx.save(); ctx.scale(W / m.W, H / m.H); const f = fe.menu.act; m.font(ctx, [f[0], f[1], 0, ...f.slice(3)], 'NOW LOADING', m.W / 2, m.H * 0.49, m.W / 640 * 1.3, m.H / 480 * 1.3); ctx.restore(); }
+  else {
+    ctx.font = 'italic 900 46px Impact, "Arial Black", sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+    const g = ctx.createLinearGradient(0, 195, 0, 240); g.addColorStop(0, '#fff'); g.addColorStop(0.5, '#ffd84a'); g.addColorStop(1, '#e0601a');
+    ctx.lineWidth = 9; ctx.strokeStyle = '#000'; ctx.strokeText('NOW LOADING', W / 2, 236); ctx.fillStyle = g; ctx.fillText('NOW LOADING', W / 2, 236);
+  }
+  // power-gauge style bar, slanted segments
+  const n = 24, x0 = 130, y0 = 272, sw = 380 / n;
+  for (let i = 0; i < n; i++) {
+    const on = i < L.shown * n, x = x0 + i * sw, glint = on && (L.t / 3 | 0) % n === i;
+    ctx.beginPath(); ctx.moveTo(x + 6, y0); ctx.lineTo(x + sw + 3, y0); ctx.lineTo(x + sw - 3, y0 + 18); ctx.lineTo(x, y0 + 18); ctx.closePath();
+    ctx.fillStyle = glint ? '#fff' : on ? (i < n * 0.66 ? '#38b6ff' : '#ffd21f') : '#141a33'; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#000'; ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function bind(id, slot, zip) {
   $(id).onchange = async e => {
-    try {
-      if (zip) { const f = e.target.files[0]; if (f) await addFromFiles(await readZip(await f.arrayBuffer()), slot); }
-      else {
-        const m = new Map();
-        for (const f of e.target.files) m.set(f.webkitRelativePath.split('/').slice(1).join('/').toLowerCase(), async () => new Uint8Array(await f.arrayBuffer()));
-        await addFromFiles(m, slot);
-      }
-    } catch (x) { $('log').textContent = 'Error: ' + x.message; console.error(x); }
+    const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+    await loadUI(async () => addFromFiles(zip ? await readZip(await files[0].arrayBuffer()) : folderMap(files), slot));
   };
 }
 async function addLifebar(files) {
@@ -92,12 +145,12 @@ async function addStage(files) {
 const stageList = []; let currentStage = null;
 window.mugenStage = addStage;
 const folderMap = fl => { const m = new Map(); for (const f of fl) m.set(f.webkitRelativePath.split('/').slice(1).join('/').toLowerCase(), async () => new Uint8Array(await f.arrayBuffer())); return m; };
-$('stzip').onchange = async e => { try { const f = e.target.files[0]; if (f) await addStage(await readZip(await f.arrayBuffer())); } catch (x) { $('log').textContent = 'Error: ' + x.message; console.error(x); } };
-$('stdir').onchange = async e => { try { await addStage(folderMap(e.target.files)); } catch (x) { $('log').textContent = 'Error: ' + x.message; console.error(x); } };
+$('stzip').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await loadUI(async () => addStage(await readZip(await f.arrayBuffer()))); };
+$('stdir').onchange = async e => { const m = folderMap(e.target.files); e.target.value = ''; if (m.size) await loadUI(() => addStage(m)); };
 $('stclear').onclick = () => { currentStage = null; game.clearStage(); if (game.round) game.round.start(); };
 window.mugenLifebar = addLifebar;
-$('lbzip').onchange = async e => { try { const f = e.target.files[0]; if (f) await addLifebar(await readZip(await f.arrayBuffer())); } catch (x) { $('log').textContent = 'Error: ' + x.message; console.error(x); } };
-$('lbdir').onchange = async e => { try { const m = new Map(); for (const f of e.target.files) m.set(f.webkitRelativePath.split('/').slice(1).join('/').toLowerCase(), async () => new Uint8Array(await f.arrayBuffer())); await addLifebar(m); } catch (x) { $('log').textContent = 'Error: ' + x.message; console.error(x); } };
+$('lbzip').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await loadUI(async () => addLifebar(await readZip(await f.arrayBuffer()))); };
+$('lbdir').onchange = async e => { const m = folderMap(e.target.files); e.target.value = ''; if (m.size) await loadUI(() => addLifebar(m)); };
 bind('zip1', 0, true); bind('dir1', 0, false); bind('zip2', 1, true); bind('dir2', 1, false);
 
 const touch = createTouchUI({ game, input, $, actions: { pause: () => togglePauseMenu(), back: () => { if (fe && fe.active) fe.esc = true; } } });
@@ -105,13 +158,14 @@ let acc = 0, last = performance.now();
 // Stage music only plays while a match is actually running: silent in menus, the pause menu, and hidden tabs
 function syncStageMusic() {
   const b = game.bgm; if (!b) return;
-  const want = !(fe && fe.active) && !paused && !document.hidden;
+  const want = !loading && !(fe && fe.active) && !paused && !document.hidden;
   if (want && b.paused) b.play().catch(() => {}); else if (!want && !b.paused) b.pause();
 }
 let errShown = '', skipHeld = 0;
 function frame(now) {
   acc += Math.min(100, now - last); last = now;
   syncStageMusic();
+  if (loading) { acc = 0; if (fe && fe.bgm && !fe.bgm.paused) fe.bgm.pause(); drawLoading(); requestAnimationFrame(frame); return; }
   if (fe && fe.active) {
     touch.update({ fe: true, ready: game.players.length >= 2, watch: false, paused: false, ch: null });
     while (acc >= 1000 / 60) { fe.tick(); acc -= 1000 / 60; }
@@ -153,6 +207,28 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// ---- character ranks (arcade order): Boss characters only meet you at the end of arcade and never come up on Random
+let rankBox = null;
+function toggleRanks() {
+  if (rankBox) { rankBox.remove(); rankBox = null; return; }
+  rankBox = document.createElement('div');
+  rankBox.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:10000;width:min(92vw,380px);max-height:86vh;overflow:auto;box-sizing:border-box;padding:14px;border:1px solid #778;border-radius:12px;background:rgba(10,12,22,0.97);color:#fff;font:16px sans-serif';
+  const add = (tag, text, css, parent = rankBox) => { const el = document.createElement(tag); el.textContent = text; el.style.cssText = css; parent.appendChild(el); return el; };
+  add('div', 'CHARACTER RANKS', 'text-align:center;font-weight:bold;letter-spacing:2px;margin-bottom:6px');
+  add('div', 'Bosses are saved for the end of arcade and are never picked by Random.', 'font-size:13px;opacity:.75;margin-bottom:8px');
+  if (!roster.length) add('div', 'Add some characters first.', 'margin:8px 0');
+  for (const e of roster) {
+    const row = add('label', '', 'display:flex;align-items:center;gap:8px;margin:6px 0');
+    add('span', e.name, 'flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis', row);
+    const sel = add('select', '', 'font:inherit;min-height:36px', row);
+    for (const r of [0, 1, 2, 3]) add('option', r ? RANKS[r] : 'AUTO (' + RANKS[autoRank(e.ch)] + ')', '', sel).value = String(r);
+    sel.value = String(chosenRank(e.name)); sel.onchange = () => setRank(e.name, +sel.value);
+  }
+  add('button', 'Done', 'font:inherit;display:block;margin:10px auto 0;padding:8px 24px').onclick = toggleRanks;
+  document.body.appendChild(rankBox);
+}
+$('ranks').onclick = () => { touch.closeSheet(); toggleRanks(); };
 
 $('reset').onclick = () => { if (game.players.length >= 2) { if (game.teams) game.resetTeams(); game.round = null; game.newMatch(); } else game.reset(); };
 
@@ -198,6 +274,7 @@ async function addMotif(files) {
   if (fe) fe.close();
   fe = new FrontEnd(m, game.audio, input, () => roster, async (mode, c1, c2, pal1, pal2, stg, sel) => {
     const okey = mode.key === 'versus' ? 'vs' : mode.key; game.opts = settings.matchOpts(okey);
+    if (game.opts && mode.arcade) game.opts.level = fe.arcadeLevel;
     if (game.opts) $('ailv').value = String(game.opts.level);
     if (stg && stg !== currentStage) { try { await game.setStage(stg.files, stg.defKey); currentStage = stg; } catch (x) { console.error(x); } }
     if (sel && sel.some(sd => sd.picks.length > 1)) startTeams(sel); else { game.players = []; place(c1, 0, pal1); place(c2, 1, pal2); }
@@ -213,8 +290,8 @@ async function addMotif(files) {
 window.mugenMotif = addMotif;
 const motifErr = x => { $('log').textContent = 'Error: ' + x.message; console.error(x); };
 $('mpbtn').onclick = e => (e.shiftKey || e.altKey ? $('mpdir') : $('mpzip')).click();
-$('mpzip').onchange = async e => { try { const f = e.target.files[0]; if (f) await addMotif(await readZip(await f.arrayBuffer())); } catch (x) { motifErr(x); } e.target.value = ''; };
-$('mpdir').onchange = async e => { try { await addMotif(folderMap(e.target.files)); } catch (x) { motifErr(x); } e.target.value = ''; };
+$('mpzip').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await loadUI(async () => addMotif(await readZip(await f.arrayBuffer()))); };
+$('mpdir').onchange = async e => { const m = folderMap(e.target.files); e.target.value = ''; if (m.size) await loadUI(() => addMotif(m)); };
 // ---- drop anything onto the page: the type (screenpack, character, lifebar, stage) is detected from its .def files
 async function detect(files) {
   const found = { screenpack: false, lifebar: false, stage: false, chars: [] };
@@ -236,13 +313,15 @@ async function loadDropped(files, label, depth = 0) {
   const loose = zips.length ? new Map([...files].filter(([k]) => !k.endsWith('.zip'))) : files;
   const f = await detect(loose), done = [], out = [];
   if (f.screenpack) { await addMotif(loose); return [label + ': screenpack']; }
+  if (loading) loading.total += f.chars.length + (f.lifebar ? 1 : 0) + (f.stage ? 1 : 0);
+  const step = () => { if (loading) loading.done++; };
   // a bundle may hold several characters: load each from its own folder
   for (const d of f.chars) {
     const sub = d ? new Map([...loose].filter(([k]) => k.startsWith(d))) : loose;
-    const p = await addFromFiles(sub, dropSlot); done.push(p.c.name); dropSlot ^= 1;
+    const p = await addFromFiles(sub, dropSlot); done.push(p.c.name); dropSlot ^= 1; step();
   }
-  if (f.lifebar) { await addLifebar(loose); done.push('lifebar'); }
-  if (f.stage) { await addStage(loose); done.push('stage'); }
+  if (f.lifebar) { await addLifebar(loose); done.push('lifebar'); step(); }
+  if (f.stage) { await addStage(loose); done.push('stage'); step(); }
   if (done.length) out.push(label + ': ' + done.join(', '));
   for (const z of zips) {
     try { out.push(...await loadDropped(await readZip((await files.get(z)()).slice().buffer), z.split('/').pop(), 1)); }
@@ -275,42 +354,48 @@ addEventListener('paste', e => {
   e.preventDefault(); handleTransfer(dt);
 });
 async function handleTransfer(dt) {
-  const msgs = [];
-  try {
-    // collect synchronously (the DataTransfer is only valid during the event)
-    const entries = [...dt.items].filter(i => i.kind === 'file').map(i => ({ en: i.webkitGetAsEntry ? i.webkitGetAsEntry() : null, file: i.getAsFile() }));
-    if (!entries.length) return;
+  const fails = []; let entries;
+  // collect synchronously (the DataTransfer is only valid during the event)
+  try { entries = [...dt.items].filter(i => i.kind === 'file').map(i => ({ en: i.webkitGetAsEntry ? i.webkitGetAsEntry() : null, file: i.getAsFile() })); }
+  catch (x) { motifErr(x); return; }
+  if (!entries.length) return;
+  await withLoading(async L => {
+    L.total += entries.length;
     for (const { en, file } of entries) {
       const name = en ? en.name : file && file.name, isDir = en && en.isDirectory;
       try {
-        if (isDir) msgs.push(...await loadDropped(await entryFiles(en), name));
-        else if (/\.zip$/i.test(name || '')) { const f = file || await new Promise(r => en.file(r)); msgs.push(...await loadDropped(await readZip(await f.arrayBuffer()), name)); }
-        else if (/\.(rar|7z|tar|gz)$/i.test(name || '')) msgs.push(name + ': browsers cannot open this archive type. Extract it and drop the folder, or re-zip it as .zip');
-        else msgs.push((name || 'item') + ': not a zip or folder');
-      } catch (x) { msgs.push(x.message); console.error(x); }
+        if (isDir) await loadDropped(await entryFiles(en), name);
+        else if (/\.zip$/i.test(name || '')) { const f = file || await new Promise(r => en.file(r)); await loadDropped(await readZip(await f.arrayBuffer()), name); }
+        else if (/\.(rar|7z|tar|gz)$/i.test(name || '')) fails.push(name + ': browsers cannot open this archive type. Extract it and drop the folder, or re-zip it as .zip');
+        else fails.push((name || 'item') + ': not a zip or folder');
+      } catch (x) { fails.push(x.message); console.error(x); }
+      L.done++;
     }
-  } catch (x) { motifErr(x); return; }
-  $('log').textContent = msgs.join('\n');
+    $('log').textContent = fails.join('\n');
+  });
 }
 $('menu').onclick = () => { if (fe) { fe.open(); touch.closeSheet(); } };
 // "Add zip files": any number of zips; each one is identified (character, lifebar, stage, screenpack) from its .def files
 $('addzip').onchange = async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
-  const msgs = []; $('log').textContent = 'Loading ' + files.length + ' file' + (files.length > 1 ? 's' : '') + '...';
-  for (const f of files) {
-    try { msgs.push(...await loadDropped(await readZip(await f.arrayBuffer()), f.name)); }
-    catch (x) { msgs.push(f.name + ': ' + x.message); console.error(x); }
-  }
-  $('log').textContent = msgs.join('\n');
-  if (fe || game.players.length >= 2) touch.closeSheet();
+  await withLoading(async L => {
+    const fails = []; L.total += files.length;
+    for (const f of files) {
+      try { await loadDropped(await readZip(await f.arrayBuffer()), f.name); }
+      catch (x) { fails.push(f.name + ': ' + x.message); console.error(x); }
+      L.done++;
+    }
+    $('log').textContent = fails.join('\n');
+  });
 };
 addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.altKey) { e.preventDefault(); toggleFullscreen(); return; }
+  if (loading) return;
   if (fe && fe.active) { if (e.key === 'Escape' || e.key === 'Backspace') { fe.esc = true; e.preventDefault(); } return; }
   hotkey(e);
 });
 cv.addEventListener('pointerdown', e => {
-  if (!fe || !fe.active) return;
+  if (loading || !fe || !fe.active) return;
   const r = cv.getBoundingClientRect(); fe.tap((e.clientX - r.left) / r.width * fe.m.W, (e.clientY - r.top) / r.height * fe.m.H);
 });
 
@@ -322,7 +407,7 @@ game.onMatchEnd = R => {
   $('log').textContent = res + ' (' + w[0] + '-' + w[1] + ').' + (fe ? '' : ' Press Restart match to play again.');
   if (fe) setTimeout(() => {
     if (!R.done || fe.active) return;
-    const mode = game.opts && game.opts.mode, t = mw >= 0 && game.teams ? game.teams[mw] : null;
+    const mode = game.opts && game.opts.mode, arcade = mode === 'arcade' && fe.arc, then = arcade ? () => fe.arcadeAfter(mw === 0) : null, t = mw >= 0 && game.teams ? game.teams[mw] : null;
     const wp = t ? t.members[t.idx] || t.members[0] : game.players.find(q => q.side === mw), chosen = mw >= 0 && fe.c && fe.c[mw] && fe.c[mw].picks[t ? t.idx : 0];   // no fe.c until the select screen has been opened
     const pick = chosen && wp && chosen.entry.ch === wp.c ? chosen : null;
     // a match started without the select screen (files loaded straight in) has no pick: show the winner anyway
@@ -331,8 +416,8 @@ game.onMatchEnd = R => {
       const Q = (wp.c && wp.c.quotes) || new Map(); let q = wp.winQuote >= 0 ? Q.get(wp.winQuote) || '' : '';
       if (!q && !(wp.winQuote >= 0) && Q.size) q = [...Q.values()][Math.random() * Q.size | 0];
       const entry = pick ? pick.entry : roster.find(e => e.ch === wp.c) || { name: wp.c.name, ch: wp.c };
-      fe.openVictory({ entry, pal: pick ? pick.pal : wp.palSel || 1, name: entry.name, quote: q });
-    } else fe.open();
+      fe.openVictory({ entry, pal: pick ? pick.pal : wp.palSel || 1, name: entry.name, quote: q, then });
+    } else if (arcade) then(); else fe.open();
   }, 3000);
 };
 
@@ -366,7 +451,7 @@ function hotkey(e) {
   else if (e.key === 'F4' && !e.ctrlKey && game.round) { game.round.start(); e.preventDefault(); }
 }
 // controller: Back/Select = Esc (menu back, or the pause menu in a match); say when one is found
-input.onBack(() => { if (fe && fe.active) fe.esc = true; else togglePauseMenu(); });
+input.onBack(() => { if (loading) return; if (fe && fe.active) fe.esc = true; else togglePauseMenu(); });
 addEventListener('gamepadconnected', e => { $('log').textContent = 'Controller connected: ' + (e.gamepad.id || 'gamepad').replace(/\s*\(.*$/, '') + ' (pad ' + (e.gamepad.index + 1) + ' = player ' + (e.gamepad.index === 0 ? '1' : '2') + ')'; });
 function togglePauseMenu() { if (!game.players.length) return; pauseMenu.open = !pauseMenu.open; pauseMenu.sel = 0; pauseMenu.prev = ~0; paused = pauseMenu.open; }
 function pauseAct(i) {

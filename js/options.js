@@ -8,7 +8,7 @@ const pct = v => v + '%';
 export class OptionsScreen {
   constructor(fe) {
     this.fe = fe; this.tab = 0; this.row = -1; this.scroll = 0; this.cap = null; this.dev = 0; this.msg = ''; this.msgT = 0;
-    this.tabs = ['VS', 'TRAINING', 'WATCH', 'CONTROLS', 'SOUND'];
+    this.tabs = ['ARCADE', 'VS', 'TRAINING', 'WATCH', 'CONTROLS', 'SOUND'];
     addEventListener('keydown', e => this.onKey(e), true);
   }
   enter() { this.tab = 0; this.row = -1; this.scroll = 0; this.cap = null; }
@@ -40,11 +40,11 @@ export class OptionsScreen {
   }
   rows() {
     const k = this.tab;
-    if (k < 3) return this.mode(['vs', 'training', 'watch'][k]);
-    if (k === 4) return [
+    if (k < 4) return this.mode(['arcade', 'vs', 'training', 'watch'][k]);
+    if (k === 5) return [
       { t: 'num', label: 'MASTER VOLUME', get: () => settings.d.volume, set: v => { settings.d.volume = v; }, min: 0, max: 100, step: 5, fmt: pct, save: () => settings.save() },
       { t: 'num', label: 'RENDER QUALITY', get: () => settings.d.res, set: v => { settings.d.res = v; }, min: 0, max: 8, step: 1, fmt: v => v === 0 ? 'AUTO' : v < 3 ? '3X  960x720' : v + 'X  ' + v * 320 + 'x' + v * 240, save: () => settings.save() },
-      { t: 'action', label: 'RESET ALL SETTINGS', run: () => { for (const m of ['vs', 'training', 'watch', 'volume', 'keys', 'pads']) settings.reset(m); this.say('ALL SETTINGS RESTORED'); } },
+      { t: 'action', label: 'RESET ALL SETTINGS', run: () => { for (const m of ['arcade', 'vs', 'training', 'watch', 'volume', 'keys', 'pads']) settings.reset(m); this.say('ALL SETTINGS RESTORED'); } },
     ];
     const r = [{ t: 'list', label: 'DEVICE', get: () => this.dev, set: v => { this.dev = v; this.row = 0; this.scroll = 0; }, vals: [[0, 'KEYBOARD'], [1, 'CONTROLLER']], save: () => {} }];
     if (this.dev === 1) {

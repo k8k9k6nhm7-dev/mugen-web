@@ -2,7 +2,7 @@
 // (Difficulty, Life, Time, GameSpeed, Match.Wins, Match.MaxDrawGames, Team.*, Simul.*, Tag.*, Turns.*) with a page each for VS, Training and Watch.
 const KEY = 'mugenweb.settings.v1';
 
-export const MODES = ['vs', 'training', 'watch'];
+export const MODES = ['vs', 'training', 'watch', 'arcade'];
 export const TIMES = [-1, 30, 45, 60, 99, 150, 200, 300, 600, 999];
 export const ACTIONS = [['up', 'UP', 1], ['down', 'DOWN', 2], ['left', 'LEFT', 4], ['right', 'RIGHT', 8], ['a', 'A', 16], ['b', 'B', 32], ['c', 'C', 64],
   ['x', 'X', 128], ['y', 'Y', 256], ['z', 'Z', 512], ['start', 'START', 1024], ['tagf', 'TAG FWD', 2048], ['tagb', 'TAG BACK', 4096]];
@@ -24,6 +24,7 @@ export const DEFAULTS = () => ({
   vs: { ...base(), opponent: 'human' },
   training: { ...base(), time: -1, dummy: 'stand', autoRecover: true, infPower: true },
   watch: { ...base(), level2: 4 },
+  arcade: base(),
   volume: 60,
   teamMax: 4,          // largest Simul / Turns / Tag team; above 4 is experimental
   res: 0,              // render scale over the 320x240 base: 0 = auto (match the screen), else 3..8
