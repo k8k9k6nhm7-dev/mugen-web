@@ -37,14 +37,15 @@ export async function loadCharacter(files, defKey, commonText) {
   ch.states = new Map();
   const cnsFile = await find(get('cns'));
   if (cnsFile) parseConsts(dec(cnsFile), ch.consts);
+  const parsed = new Set(), states = (f, nm) => { const k = String(nm || '').trim().replace(/\\/g, '/').toLowerCase(); parseStates(dec(f), ch.states, parsed.has(k)); parsed.add(k); };
   for (let i = -1; i <= 9; i++) {
     const nm = i < 0 ? get('st') : get('st' + i);
     const f = await find(nm);
-    if (f) parseStates(dec(f), ch.states);
+    if (f) states(f, nm);
   }
-  if (cnsFile) parseStates(dec(cnsFile), ch.states); // CNS may hold states too; earlier st files win
+  if (cnsFile) states(cnsFile, get('cns')); // CNS may hold states too; earlier st files win
   const cmdFile = await find(get('cmd'));
-  if (cmdFile) { const t = dec(cmdFile); ch.cmds = parseCommands(t); parseStates(t, ch.states); } else ch.cmds = [];
+  if (cmdFile) { const t = dec(cmdFile); ch.cmds = parseCommands(t); parseStates(t, ch.states, parsed.has(String(get('cmd')).trim().replace(/\\/g, '/').toLowerCase())); } else ch.cmds = [];
   const sndFile = await find(get('sound'));
   ch.snd = sndFile ? parseSnd(sndFile) : new Map();
   ch.common = new Map();

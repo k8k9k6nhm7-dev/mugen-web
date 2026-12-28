@@ -14,11 +14,14 @@ export function parseConsts(text, into = {}) {
 }
 
 // Parse statedefs: Map(stateNo -> {no, params:{key: rawString}, controllers:[...]})
-export function parseStates(text, into = new Map()) {
+export function parseStates(text, into = new Map(), seenFile = false) {
   let cur = null;
   for (const s of parseIni(text)) {
     let m = /^statedef\s+(-?\d+)/i.exec(s.name);
     if (m) {
+      // The always-run states (-3, -2, -1) add up across files, as in MUGEN: a second file with its own [Statedef -2] extends the
+      // first, it doesn't replace it. A file listed twice (cns = st) is not added twice. Ordinary states are replaced as before.
+      if (+m[1] < 0 && into.has(+m[1])) { cur = seenFile ? null : into.get(+m[1]); continue; }
       cur = { no: +m[1], params: {}, controllers: [] };
       for (const l of s.lines) if (l.key) cur.params[l.key] = l.value;
       into.set(cur.no, cur);
