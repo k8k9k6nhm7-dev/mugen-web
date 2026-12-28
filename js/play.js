@@ -9,6 +9,7 @@ import { cpuInput } from './ai.js';
 import { dismissAll } from './minion.js';
 import { createTouchUI } from './touch.js';
 import { settings } from './settings.js';
+import * as store from './store.js';
 import { RANKS, autoRank, chosenRank, setRank } from './arcade.js';
 
 const $ = id => document.getElementById(id);
@@ -24,6 +25,19 @@ let commonText = null;
 async function ensureCommon() { if (commonText === null) commonText = await (await fetch('common/common1.cns')).text(); return commonText; }
 const dec = b => new TextDecoder('latin1').decode(b);
 
+// ---- "Remember my files" (off unless ticked): everything loaded is noted here, and written to the browser's storage when on
+const held = new Map();                       // 'kind:name' -> { kind, name, files } for this visit
+let remembering = false, saveNotes = [];
+try { remembering = localStorage.getItem('mugenweb.remember') === 'on'; } catch { /* storage blocked */ }
+async function keep(item) {
+  try { await store.save(item.kind, item.name, item.files); }
+  catch (x) { saveNotes.push('Could not remember ' + item.name + (x && x.name === 'QuotaExceededError' ? ': not enough room in this browser' : ': ' + (x && x.message || x))); console.error(x); }
+}
+async function remember(kind, name, files) {
+  const item = { kind, name, files }; held.set(kind + ':' + name, item);
+  if (remembering && !files.stored) await keep(item);   // what was just read back from storage is already there
+}
+
 async function addFromFiles(files, slot) {
   const defs = [...files.keys()].filter(k => k.endsWith('.def'));
   let defKey = null;
@@ -31,6 +45,7 @@ async function addFromFiles(files, slot) {
   if (!defKey) throw new Error('No character .def found');
   const ch = await loadCharacter(files, defKey, await ensureCommon());
   addToRoster(ch);
+  await remember('char', ch.name, files);
   game.opts = null;                      // loading a character by hand: plain match rules
   const p = place(ch, slot);
   $('log').textContent = 'Loaded ' + ch.name + ' (P' + (slot + 1) + ')';
@@ -74,6 +89,7 @@ async function withLoading(task) {
     const left = 600 - (performance.now() - L.since); if (left > 0) await new Promise(r => setTimeout(r, left));   // no one-frame flash
     game.audio.stopAllOwners(); game.audio.setMuted(wasMuted); $('log').style.visibility = '';
     loading = null; input.clearKeys();
+    if (saveNotes.length) { $('log').textContent = [$('log').textContent, ...saveNotes].filter(Boolean).join('\n'); saveNotes = []; }
     if (fe && fe.active) { fe.sync(); if (fe.bgm) fe.bgm.play().catch(() => {}); }
   }
 }
@@ -128,6 +144,7 @@ async function addLifebar(files) {
   for (const k of [...files.keys()].filter(k => k.endsWith('.def'))) { const t = parseIni(dec(await files.get(k)())); if (t.some(x => x.name.toLowerCase() === 'lifebar')) { defKey = k; break; } }
   if (!defKey) throw new Error('No lifebar fight.def found');
   await game.setLifebar(files, defKey);
+  await remember('lifebar', 'lifebar', files);
   $('log').textContent = 'Loaded lifebar ' + defKey;
 }
 async function addStage(files) {
@@ -140,6 +157,7 @@ async function addStage(files) {
   const ent = { name: game.stage.name || defKey.split('/').pop().replace(/\.def$/i, ''), files, defKey };
   const at = stageList.findIndex(x => x.name === ent.name); if (at >= 0) stageList[at] = ent; else stageList.push(ent);
   currentStage = ent;
+  await remember('stage', ent.name, files);
   $('log').textContent = 'Loaded stage ' + game.stage.name;
 }
 const stageList = []; let currentStage = null;
@@ -232,7 +250,7 @@ $('ranks').onclick = () => { touch.closeSheet(); toggleRanks(); };
 
 $('reset').onclick = () => { if (game.players.length >= 2) { if (game.teams) game.resetTeams(); game.round = null; game.newMatch(); } else game.reset(); };
 
-for (const ev of ['pointerdown', 'pointerup', 'keydown', 'touchstart', 'touchend', 'click']) addEventListener(ev, () => game.audio.unlock(), { passive: true, capture: true });
+for (const ev of ['pointerdown', 'pointerup', 'keydown', 'touchstart', 'touchend', 'click']) addEventListener(ev, () => { game.audio.unlock(); if (fe && fe.active && fe.bgm && fe.bgm.paused && !loading) fe.bgm.play().catch(() => {}); }, { passive: true, capture: true });
 // render resolution: the game draws at 320x240 x k. Auto picks k so the canvas has at least one pixel per screen pixel.
 function applyRes() {
   const r = settings.d.res, css = cv.getBoundingClientRect().width || 960;
@@ -250,6 +268,41 @@ $('errlog').onchange = e => { try { localStorage.setItem('mugenweb.errorlog', e.
 $('vol').value = String(settings.d.volume); game.audio.setVolume(settings.d.volume / 100);
 $('vol').oninput = e => { game.audio.setVolume(e.target.value / 100); settings.d.volume = +e.target.value; settings.save(); };
 settings.on(s => { if (+$('vol').value !== s.d.volume) { $('vol').value = String(s.d.volume); game.audio.setVolume(s.d.volume / 100); } });
+
+// bring back what was remembered: characters in the order first added, then stages and lifebar, the screenpack last
+async function restoreSaved() {
+  let items;
+  try { items = await store.all(); } catch (x) { $('log').textContent = 'Could not read your remembered files: ' + (x.message || x); return; }
+  if (!items.length) return;
+  await withLoading(async L => {
+    const fails = [], rank = { char: 0, stage: 1, lifebar: 2, screenpack: 3 }, last = items.filter(i => i.kind === 'stage').sort((a, b) => a.used - b.used).pop();
+    items.sort((a, b) => rank[a.kind] - rank[b.kind] || (a === last ? 1 : b === last ? -1 : a.added - b.added));
+    L.total += items.length;
+    for (const it of items) {
+      try {
+        if (it.kind === 'char') { await addFromFiles(it.files, dropSlot); dropSlot ^= 1; }
+        else if (it.kind === 'stage') await addStage(it.files);
+        else if (it.kind === 'lifebar') await addLifebar(it.files);
+        else await addMotif(it.files);
+      } catch (x) { fails.push(it.name + ': ' + x.message); console.error(x); }
+      L.done++;
+    }
+    $('log').textContent = fails.join('\n');
+  });
+}
+$('remember').checked = remembering;
+$('remember').onchange = async e => {
+  remembering = e.target.checked;
+  try { localStorage.setItem('mugenweb.remember', remembering ? 'on' : 'off'); } catch { /* storage blocked */ }
+  if (remembering) {
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear it on its own
+    for (const item of held.values()) await keep(item);
+    $('log').textContent = saveNotes.length ? saveNotes.join('\n') : 'Your files will be remembered in this browser.';
+    saveNotes = [];
+  } else {
+    try { await store.clear(); $('log').textContent = 'Saved files removed from this browser.'; } catch (x) { $('log').textContent = 'Could not remove the saved files: ' + (x.message || x); }
+  }
+};
 
 // ---- screenpack (motif): one button, zip or folder, never part of the site
 function motifScore(name, text) {
@@ -270,6 +323,7 @@ async function addMotif(files) {
   if (!best) throw new Error('No screenpack (system.def with [Select Info]) found');
   $('log').textContent = 'Loading screenpack...';
   const m = await Motif.load(files, best.k);
+  await remember('screenpack', 'screenpack', files);
   game.screenCombo = m.combo || null;
   if (fe) fe.close();
   fe = new FrontEnd(m, game.audio, input, () => roster, async (mode, c1, c2, pal1, pal2, stg, sel) => {
@@ -578,3 +632,5 @@ function setFill(on) {
 addEventListener('keydown', e => { if (e.key === 'Escape' && !e.repeat && !escHold && document.body.classList.contains('fill')) { e.preventDefault(); escHold = setTimeout(() => setFill(false), 1000); } }, true);
 addEventListener('keyup', e => { if (e.key === 'Escape') escDrop(); }, true);
 addEventListener('blur', escDrop);
+
+if (remembering) restoreSaved();
