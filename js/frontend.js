@@ -9,15 +9,18 @@ import { buildLadder, rampLevel, randomPool, rankOf, survivalFoes, bossLadder, b
 import { pickPerk, perkInfo } from './boss.js';
 import { Storyboard } from './storyboard.js';
 import { clock, bestTime, saveTime } from './timeattack.js';
+import { HiscoreScreen, placeOf } from './hiscore.js';
 
 const MODES = [
   { key: 'arcade', label: 'ARCADE', title: 'ARCADE', both: false, cpu: true, arcade: true },
   { key: 'survival', label: 'SURVIVAL', title: 'SURVIVAL', both: false, cpu: true, arcade: true, survival: true },
   { key: 'bossrush', label: 'BOSS RUSH', title: 'BOSS RUSH', both: false, cpu: true, arcade: true, bossrush: true },
   { key: 'timeattack', label: 'TIME ATTACK', title: 'TIME ATTACK', both: false, cpu: true, arcade: true, timeattack: true },
+  { key: 'coop', label: 'CO-OP', title: 'TEAM CO-OP', both: false, cpu: true, arcade: true, coop: true },
   { key: 'versus', label: 'VS MODE', title: 'VERSUS MODE', both: true },
   { key: 'training', label: 'TRAINING', title: 'TRAINING', both: false },
   { key: 'watch', label: 'WATCH', title: 'WATCH MODE', both: false, watch: true },
+  { key: 'hiscore', label: 'HIGH SCORES', title: 'HIGH SCORES', scores: true },
   { key: 'options', label: 'OPTIONS', title: 'OPTIONS', options: true },
 ];
 // Palettes ("colours") a character offers: 1 plus every palN present (act file or SFF v2 palette 1,N)
@@ -57,7 +60,7 @@ export class FrontEnd {
       move: nums(T.get('cursor.move.snd')), done: nums(T.get('cursor.done.snd')), cancel: nums(T.get('cancel.snd')),
     };
     this.items = MODES.map(m => ({ ...m, label: (T.get('menu.itemname.' + m.key) || m.label).replace(/^"|"$/g, '') }));
-    this.sel = 0; this.opt = new OptionsScreen(this);
+    this.sel = 0; this.opt = new OptionsScreen(this); this.hi = new HiscoreScreen(this);
     const n = (k, d) => { const v = nums(S.get(k)); return v.length ? v : d; };
     // [VS Screen] (Ikemen motif.go vs_screen): time counts after the fade-in, p1/p2 portrait + name, match text
     const VS = motif.sec('VS Screen'), nv = (k, d) => { const v = nums(VS.get(k)); return v.length ? v : d; };
@@ -129,7 +132,7 @@ export class FrontEnd {
       const survival = !!this.mode.survival, picks = mine.map(p => p.entry);
       const bossrush = !!this.mode.bossrush;
       const ladder = survival ? [survivalFoes(this.getRoster(), picks, foe.n, 0, null)] : (bossrush ? bossLadder : buildLadder)(this.getRoster(), picks, foe.n);
-      this.arc = { survival, bossrush, timeattack: !!this.mode.timeattack, ticks: 0, carry: null, i: 0, ladder, mine, team: this.team.map(t => ({ ...t })), continues: 0, wins: 0, started: performance.now() };
+      this.arc = { survival, bossrush, timeattack: !!this.mode.timeattack, coop: !!this.mode.coop, ticks: 0, score: 0, carry: null, i: 0, ladder, mine, team: this.team.map(t => ({ ...t })), continues: 0, wins: 0, started: performance.now() };
       // arcade opens with the first fighter's own intro, when the character has one
       if (!survival && !bossrush && !this.mode.timeattack && this.playStory(mine[0].entry, 'intro', () => { this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus(); })) return;
     }
@@ -156,12 +159,14 @@ export class FrontEnd {
   }
   wake() { if (!this.active) { this.active = true; this.sync(); } }
   // called once the match (and its victory screen) is over
-  arcadeAfter(won, carry = null, ticks = 0) {
+  arcadeAfter(won, carry = null, ticks = 0, score = null) {
     const a = this.arc; this.wake();
     if (!a) { this.goTitle(); return; }
     a.ticks += ticks;                                     // lost fights count too: continuing is not free
+    if (score !== null) a.score = score;
     if (a.survival && !won) { a.best = bestStreak(a.wins); this.goEnd('gameover'); return; }
     if (!won) { a.carry = null; this.goEnd('continue'); return; }          // a continue starts that fight at full health
+    if (a.wins > 0 && !a.timeattack) a.score += 30000 + (a.wins - 1) * 10000;   // Ikemen's win streak bonus
     a.wins++; a.i++;
     if (a.bossrush) a.carry = carry;
     if (a.survival) { a.carry = carry; a.ladder.push(survivalFoes(this.getRoster(), a.mine.map(p => p.entry), a.team[1].n, a.wins, a.ladder[a.i - 1][0])); }
@@ -174,6 +179,16 @@ export class FrontEnd {
     this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus();
   }
   goEnd(state) {
+    // a finished run that makes the table takes your initials first
+    const a = this.arc;
+    if ((state === 'gameover' || state === 'ending') && a && !a.ranked) {
+      a.ranked = true;
+      const run = this.runOf(state === 'ending');
+      if (placeOf(run) >= 0) {
+        this.sync(); this.state = 'scores'; this.t = 0; this.leaving = false; this.esc = false; this.tapSkip = false; this.m.resetBG(this.m.victoryBG);
+        this.stopBgm(); this.playBgm('title'); this.startFade(-1, 15); this.hi.enter(run, () => this.goEnd(state)); return;
+      }
+    }
     this.sync(); this.state = state; this.t = 0; this.leaving = false; this.tapSkip = false; this.m.resetBG(this.m.victoryBG);
     this.stopBgm(); this.startFade(-1, 15); this.playBgm('title');
   }
@@ -212,7 +227,7 @@ export class FrontEnd {
   }
   // continue: back to the select screen for your side only; the opponent you lost to is waiting
   continueArcade() {
-    const a = this.arc; a.continues++;
+    const a = this.arc; a.continues++; a.score = 0; a.ranked = false;     // as in Ikemen, a continue starts the score over
     if (a.timeattack) { this.arcadeMatch(); this.finish = 0; this.sync(); this.goVersus(); return; }   // Ikemen's quick continue
     a.again = true;
     this.goSelect(this.mode);
@@ -328,6 +343,8 @@ export class FrontEnd {
     // team menu first (Ikemen start.f_teamMenu): item = Single / Simul / Turns, left/right sets the team size (2..4) per side
     this.tm = [0, 1].map(() => ({ item: 0, val: [1, 2, 2, 2], done: false }));
     this.team = [{ mode: 'single', n: 1 }, { mode: 'single', n: 1 }];
+    // co-op: your side is always the two of you, so only the opposing team is chosen
+    if (mode.coop) { this.team[0] = { mode: 'simul', n: 2 }; Object.assign(this.tm[0], { item: 1, done: true }); }
     this.startFade(-1, S.fadeIn); this.playBgm('select');
     this.finish = 0; this.stg = null; this.stageEntry = null;
   }
@@ -465,7 +482,7 @@ export class FrontEnd {
     if (this.fadeDir) { this.fade += this.fadeDir / this.fadeLen; if (this.fadeDir < 0 && this.fade <= 0) { this.fade = 0; this.fadeDir = 0; } if (this.fadeDir > 0 && this.fade >= 1) { this.fade = 1; this.fadeDir = 0; const nx = this.next; this.next = null; if (nx) nx(); } }
     this.m.tickRunners();
     if (this.state === 'options') { this.m.tickBG(this.m.titleBG); this.opt.tick(); if (this.esc) { this.esc = false; this.back(); } }
-    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else if (this.state === 'warning') this.tickWarning(); else if (this.state === 'story') this.tickStory(); else if (this.state === 'continue' || this.state === 'gameover' || this.state === 'ending') this.tickEnd(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
+    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else if (this.state === 'warning') this.tickWarning(); else if (this.state === 'story') this.tickStory(); else if (this.state === 'scores') this.tickScores(); else if (this.state === 'continue' || this.state === 'gameover' || this.state === 'ending') this.tickEnd(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
   }
   tickTitle() {
     const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
@@ -475,7 +492,19 @@ export class FrontEnd {
     if (this.kbd) this.kbd = 0;
   }
   move(d) { this.sel = (this.sel + d + this.items.length) % this.items.length; this.snd(this.menu.move); }
-  pick(i) { this.sel = i; this.snd(this.menu.done); this.startFade(1, this.fadeLen, () => (this.items[i].options ? this.goOptions() : this.goSelect(this.items[i]))); }
+  pick(i) { this.sel = i; this.snd(this.menu.done); this.startFade(1, this.fadeLen, () => (this.items[i].options ? this.goOptions() : this.items[i].scores ? this.goScores() : this.goSelect(this.items[i]))); }
+  goScores() { this.sync(); this.state = 'scores'; this.t = 0; this.esc = false; this.tapSkip = false; this.m.resetBG(this.m.victoryBG); this.hi.browse(() => this.goTitle()); this.startFade(-1, this.fadeLen); }
+  // the run's numbers, as the high-score table wants them
+  runOf(cleared) {
+    const a = this.arc;
+    return { mode: a.coop ? 'coop' : a.survival ? 'survival' : a.bossrush ? 'bossrush' : a.timeattack ? 'timeattack' : 'arcade', score: a.score, wins: a.wins, ticks: a.ticks, fights: a.ladder.length, cleared, who: a.mine.map(p => p.entry.name).join(' + ') };
+  }
+  tickScores() {
+    this.m.tickBG(this.m.victoryBG);
+    const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true)), esc = this.esc; this.esc = false;
+    if (this.fadeDir > 0) return;
+    this.hi.tick(e, esc);
+  }
   goOptions() { this.sync(); this.state = 'options'; this.t = 0; this.opt.enter(); this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); }
   back() {
     if (this.state === 'options') { if (this.opt.back()) return; this.snd(this.menu.cancel); this.startFade(1, this.fadeLen, () => this.goTitle()); return; }
@@ -483,13 +512,13 @@ export class FrontEnd {
       if (this.arc && this.arc.again) { this.snd(this.S.cancelSnd); this.startFade(1, this.S.fadeOut, () => this.goEnd('gameover')); return; }
       if (this.stg) { if (this.stg.done) return; this.stg = null; this.c[1].done = false; this.c[1].pick = null; this.snd(this.S.cancelSnd); return; }
       if (this.tm && !this.tm.every(x => x.done)) {
-        const k = this.tm[1].done ? 1 : this.tm[0].done ? 0 : -1;
+        const k = this.tm[1].done ? 1 : this.tm[0].done && !this.mode.coop ? 0 : -1;
         if (k >= 0) { this.tm[k].done = false; this.snd(this.S.cancelSnd); return; }
         this.snd(this.S.cancelSnd); this.startFade(1, this.S.fadeOut, () => this.goTitle()); return;
       }
       const un = [1, 0].find(k => this.c[k].picks.length);
       if (un !== undefined) { const c = this.c[un]; c.picks.pop(); c.done = false; c.pick = null; this.finish = 0; this.snd(this.S.cancelSnd); return; }
-      if (this.tm && this.tm.every(x => x.done)) { this.tm.forEach(x => { x.done = false; }); this.snd(this.S.cancelSnd); return; }
+      if (this.tm && this.tm.every(x => x.done)) { this.tm.forEach((x, i) => { x.done = i === 0 && !!this.mode.coop; }); this.snd(this.S.cancelSnd); return; }
       this.snd(this.S.cancelSnd); this.startFade(1, this.S.fadeOut, () => this.goTitle());
     }
   }
@@ -503,6 +532,8 @@ export class FrontEnd {
     if (this.stg) { this.tickStage(); return; }
     if (this.fadeDir > 0) return;
     const solo = !this.mode.both;
+    // co-op: player 2 picks the second fighter (player 1 may too, for someone playing alone)
+    const coop2 = !!this.mode.coop && this.c[0].picks.length === 1;
     const drive = i => (solo ? (i === 0 || this.c[0].done ? e0 | e1 : 0) : i === 0 ? e0 : e1);
     for (let i = 0; i < 2; i++) {
       const c = this.c[i]; if (c.done) continue;
@@ -596,6 +627,7 @@ export class FrontEnd {
     if (!this.active || this.fadeDir > 0) return;
     if (['story', 'versus', 'warning', 'victory', 'continue', 'gameover', 'ending'].includes(this.state)) { this.tapSkip = true; return; }
     if (this.state === 'options') { this.opt.tap(x, y); return; }
+    if (this.state === 'scores') { this.hi.tap(x * 640 / this.m.W, y * 640 / this.m.W); return; }
     if (this.state === 'title') {
       const mn = this.menu;
       const n = this.items.length, shown = mn.visible > 0 ? Math.min(mn.visible, n) : n;
@@ -626,7 +658,7 @@ export class FrontEnd {
   draw(ctx, w, h) {
     const m = this.m; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.scale(w / m.W, h / m.H); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     const clr = this.state === 'title' ? m.titleClear : this.state === 'versus' ? m.versusClear : this.state === 'select' ? m.selectClear : m.victoryClear; ctx.fillStyle = `rgb(${clr[0] | 0},${clr[1] | 0},${clr[2] | 0})`; ctx.fillRect(0, 0, m.W, m.H);
-    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else if (this.state === 'select') this.drawSelect(ctx); else if (this.state === 'warning') this.drawWarning(ctx); else if (this.state === 'story') this.drawStory(ctx); else this.drawEnd(ctx);
+    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else if (this.state === 'select') this.drawSelect(ctx); else if (this.state === 'warning') this.drawWarning(ctx); else if (this.state === 'story') this.drawStory(ctx); else if (this.state === 'scores') this.hi.draw(ctx); else this.drawEnd(ctx);
     if (this.fade > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(1, this.fade)})`; ctx.fillRect(0, 0, m.W, m.H); }
     ctx.restore();
   }
@@ -654,6 +686,7 @@ export class FrontEnd {
     const m = this.m, S = this.S, solo1 = !this.mode.both;
     for (let i = 0; i < 2; i++) {
       const P = S.tm[i], t = this.tm[i]; if (solo1 && i === 1 && !this.tm[0].done) continue;
+      if (this.mode.coop && i === 0) continue;
       if (P.bg >= 0) m.anim(ctx, 'tmbg' + i, P.bg, P.pos[0], P.pos[1]);
       const T = solo1 && i === 1 ? P.enemyT : P.selfT; m.font(ctx, T.font, T.text, P.pos[0], P.pos[1]);
       this.TM_ITEMS.forEach((it, k) => {
@@ -768,6 +801,7 @@ export class FrontEnd {
     m.drawBG(ctx, m.selectBG, 1);
     if (this.stg) this.drawStage(ctx);
     if (!this.stg && !teamPhase) m.font(ctx, [2, 0, 0], (document.body.classList.contains('touch') ? 'TAP TWICE = PICK   A B C X Y Z = COLOR   BACK = BACK' : 'A B C X Y Z = COLOR 1-6   (HOLD START: 7-12)   ESC = BACK'), m.W / 2, m.H - 20);
+    if (this.mode && this.mode.coop && !this.c[0].done && !teamPhase) this.sayMid(ctx, this.menu.act, 'PLAYER ' + (this.c[0].picks.length + 1), 52, 0.6);
     if (this.mode && !this.mode.both && !this.mode.arcade) { const msg = this.c[0].done ? (this.mode.watch ? 'PLAYER 2 (CPU)' : 'PLAYER 2 (DUMMY)') : this.mode.watch ? 'PLAYER 1 (CPU)' : 'PLAYER 1'; m.font(ctx, S.title.font, msg, m.W / 2, S.pos[1] - 12); }
   }
 }

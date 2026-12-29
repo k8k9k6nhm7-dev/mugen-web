@@ -1,3 +1,4 @@
+import { scoreHit } from './score.js';
 import { dampen } from './stones.js';
 import { bossArmor, bossLeech } from './boss.js';
 import { MINION_ATTACK } from './minion.js';
@@ -165,9 +166,10 @@ export function applyHit(game, a, d, h, src, proj) {
   let dmg = Math.round(rawDmg); if (rawDmg > 0 && dmg < 1) dmg = 1;
   if (!(h.execute >= 0)) dmg = dampen(d, dmg);
   if (!guarded) { a.hitCount = (a.hitCount || 0) + 1; a.uniqHitCount = (a.uniqHitCount || 0) + 1; }
+  const countered = d.moveType === 'A';
   const kill = (guarded ? h.guardKill : h.kill) && !d.assert.has('noko');   // NoKO: per fighter here (Ikemen makes an old character's NoKO global)
   d.life = Math.max(kill ? 0 : 1, d.life - dmg);
-  if (!guarded) bossLeech(root, dmg);
+  if (!guarded) { bossLeech(root, dmg); scoreHit(game, root, d, h.attr.types[0], dmg, countered); }
   d.lastHurt = d.g ? d.g.tickCount : 0;
   { const mx = d.consts('data.life')[0]; d.redLife = Math.max(d.life, (d.redLife ?? mx) - Math.round(dmg * 0.5)); }   // half the damage taken can be won back while waiting in Tag
   const gp = h.givepower[0] >= 0 ? h.givepower[0] : Math.floor(h.damage[0] * 0.7);

@@ -1,3 +1,4 @@
+import { scoreTotal } from './score.js';
 import { Game, makeInput } from './game.js';
 import { loadCharacter } from './loader.js';
 import { readZip } from './zip.js';
@@ -11,6 +12,7 @@ import { createTouchUI } from './touch.js';
 import { settings, keyName, padButtonName } from './settings.js';
 import { createMoveList } from './movelist.js';
 import * as store from './store.js';
+import { exportGame } from './export.js';
 import { RANKS, autoRank, chosenRank, setRank } from './arcade.js';
 
 const $ = id => document.getElementById(id);
@@ -21,7 +23,8 @@ settings.on(s => { input.setKeys(s.d.keys); input.setPads(s.pads()); input.clear
 const cv = $('cv');
 let fe = null;
 window.game = game;
-let commonText = null;
+const packed = window.MUGENWEB_PACK || null;   // set when this is an exported single-file game
+let commonText = packed ? packed.common : null;
 
 async function ensureCommon() { if (commonText === null) commonText = await (await fetch('common/common1.cns')).text(); return commonText; }
 const dec = b => new TextDecoder('latin1').decode(b);
@@ -29,7 +32,7 @@ const dec = b => new TextDecoder('latin1').decode(b);
 // ---- "Remember my files" (off unless ticked): everything loaded is noted here, and written to the browser's storage when on
 const held = new Map();                       // 'kind:name' -> { kind, name, files } for this visit
 let remembering = false, saveNotes = [];
-try { remembering = localStorage.getItem('mugenweb.remember') === 'on'; } catch { /* storage blocked */ }
+try { remembering = !packed && localStorage.getItem('mugenweb.remember') === 'on'; } catch { /* storage blocked */ }
 async function keep(item) {
   try { await store.save(item.kind, item.name, item.files); }
   catch (x) { saveNotes.push('Could not remember ' + item.name + (x && x.name === 'QuotaExceededError' ? ': not enough room in this browser' : ': ' + (x && x.message || x))); console.error(x); }
@@ -196,7 +199,8 @@ function frame(now) {
   const lvl2 = watch && game.opts && game.opts.level2 ? game.opts.level2 : lvl;
   game.aiLevels = [watch ? lvl : 0, watch ? lvl2 : cpu ? lvl : 0];
   const p1 = game.players[0], p2 = game.players[1];
-  let m = watch ? 0 : input.mask(0, versus);
+  const coop = !!(game.opts && game.opts.coop && game.teams) && !(touch.enabled() && touch.touchOnly);   // a phone has no second keyboard
+  let m = watch ? 0 : input.mask(0, versus || coop);
   const back = p2 && p2.facing === 1 ? 4 : 8;
   touch.update({ fe: !!(fe && fe.active), ready: game.players.length >= 2, tag: game.teams && game.teams[0].mode === 'tag' ? game.teams[0].n : 0, watch, paused: paused || pauseMenu.open, ch: p1 && p1.c });
   pauseTick();
@@ -211,6 +215,7 @@ function frame(now) {
     for (let i = 2; i < game.players.length; i++) {            // partners: the brain drives them (P2's side only when P2 isn't a training dummy)
       if (game.players[i].minion) continue;
       const q = game.players[i], on = q.side === 0 || mode === 'cpu' || mode === 'watch' || mode === 'human';
+      if (coop && q.side === 0 && q.slot === 1) { q.partnerLvl = 0; q.aiGuard = false; ins[i] = input.mask(1, true); continue; }   // the second player
       q.partnerLvl = on ? lvl : 0; ins[i] = on ? cpuInput(game, q, lvl) : 0;
     }
     // skipping intros and win poses: a fresh press of an attack button on any keyboard half, pad or touch button
@@ -273,11 +278,11 @@ settings.on(s => { if (+$('vol').value !== s.d.volume) { $('vol').value = String
 // bring back what was remembered: characters in the order first added, then stages and lifebar, the screenpack last
 async function restoreSaved() {
   let items;
-  try { items = await store.all(); } catch (x) { $('log').textContent = 'Could not read your remembered files: ' + (x.message || x); return; }
+  try { items = packed ? packed.items : await store.all(); } catch (x) { $('log').textContent = 'Could not read your remembered files: ' + (x.message || x); return; }
   if (!items.length) return;
   await withLoading(async L => {
     const fails = [], rank = { char: 0, stage: 1, lifebar: 2, screenpack: 3 }, last = items.filter(i => i.kind === 'stage').sort((a, b) => a.used - b.used).pop();
-    items.sort((a, b) => rank[a.kind] - rank[b.kind] || (a === last ? 1 : b === last ? -1 : a.added - b.added));
+    if (!packed) items.sort((a, b) => rank[a.kind] - rank[b.kind] || (a === last ? 1 : b === last ? -1 : a.added - b.added));
     L.total += items.length;
     for (const it of items) {
       try {
@@ -342,6 +347,9 @@ async function addMotif(files) {
     // boss rush: the same single rounds and carried health (but you can continue)
     if (game.opts && mode.bossrush) Object.assign(game.opts, { bossrush: true, rounds: [1, 1], draws: 0, carry: fe.arc && fe.arc.carry });
     if (game.opts && mode.timeattack) Object.assign(game.opts, { timeattack: true, base: fe.arc ? fe.arc.ticks : 0, ticks: 0 });
+    if (game.opts && mode.arcade) game.opts.score = { base: fe.arc ? fe.arc.score : 0, pts: 0 };
+    // co-op: a fallen partner doesn't lose the round
+    if (game.opts && mode.coop) Object.assign(game.opts, { coop: true, simulLoseOnKO: false });
     if (game.opts && mode.survival) Object.assign(game.opts, { survival: true, rounds: [1, 1], draws: 0, carry: fe.arc && fe.arc.carry });
     if (game.opts) $('ailv').value = String(game.opts.level);
     if (stg && stg !== currentStage) { try { await game.setStage(stg.files, stg.defKey); currentStage = stg; } catch (x) { console.error(x); } }
@@ -422,6 +430,7 @@ addEventListener('paste', e => {
   e.preventDefault(); handleTransfer(dt);
 });
 async function handleTransfer(dt) {
+  if (packed) return;   // an exported game is what it is
   const fails = []; let entries;
   // collect synchronously (the DataTransfer is only valid during the event)
   try { entries = [...dt.items].filter(i => i.kind === 'file').map(i => ({ en: i.webkitGetAsEntry ? i.webkitGetAsEntry() : null, file: i.getAsFile() })); }
@@ -475,7 +484,7 @@ game.onMatchEnd = R => {
   $('log').textContent = res + ' (' + w[0] + '-' + w[1] + ').' + (fe ? '' : ' Press Restart match to play again.');
   if (fe) setTimeout(() => {
     if (!R.done || fe.active) return;
-    const mode = game.opts && game.opts.mode, arcade = mode === 'arcade' && fe.arc, carry = arcade && (game.opts.survival || game.opts.bossrush) ? survivalCarry(R) : null, ran = arcade && game.opts.timeattack ? game.opts.ticks : 0, then = arcade ? () => fe.arcadeAfter(mw === 0, carry, ran) : null, t = mw >= 0 && game.teams ? game.teams[mw] : null;
+    const mode = game.opts && game.opts.mode, arcade = mode === 'arcade' && fe.arc, carry = arcade && (game.opts.survival || game.opts.bossrush) ? survivalCarry(R) : null, ran = arcade && game.opts.timeattack ? game.opts.ticks : 0, score = arcade && game.opts.score ? scoreTotal(game) : null, then = arcade ? () => fe.arcadeAfter(mw === 0, carry, ran, score) : null, t = mw >= 0 && game.teams ? game.teams[mw] : null;
     const wp = t ? t.members[t.idx] || t.members[0] : game.players.find(q => q.side === mw), chosen = mw >= 0 && fe.c && fe.c[mw] && fe.c[mw].picks[t ? t.idx : 0];   // no fe.c until the select screen has been opened
     const pick = chosen && wp && chosen.entry.ch === wp.c ? chosen : null;
     // a match started without the select screen (files loaded straight in) has no pick: show the winner anyway
@@ -533,7 +542,7 @@ function pauseAct(i) {
 }
 // the legend under the move list: that player's own keys, or the pad's button names when a controller is connected
 function moveKeys(side) {
-  const versus = $('ai').value === 'human', pl = versus ? side : 0;   // against the CPU or a dummy, the keys are player 1's
+  const versus = $('ai').value === 'human' || !!(game.opts && game.opts.coop), pl = versus ? side : 0;   // against the CPU or a dummy, the keys are player 1's
   const pad = [...(navigator.getGamepads ? navigator.getGamepads() : [])].filter(p => p && p.connected)[pl];
   const own = pad ? settings.pads()[pl] : versus || settings.d.keys ? settings.keys()[pl] : { x: 'q', y: 'e', z: 'r', a: 'z', b: 'x', c: 'c' };   // the one-player layout
   return ['x', 'y', 'z', 'a', 'b', 'c'].map(k => [k.toUpperCase(), pad ? 'pad ' + padButtonName(own[k]) : String(keyName(own[k])).toUpperCase()]);
@@ -677,4 +686,39 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && !e.repeat && !escHo
 addEventListener('keyup', e => { if (e.key === 'Escape') escDrop(); }, true);
 addEventListener('blur', escDrop);
 
-if (remembering) restoreSaved();
+// ---- export: the whole loaded game as one .html file
+$('export').onclick = async () => {
+  const btn = $('export'); if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    $('log').textContent = 'Packing the game...';
+    const blob = await exportGame(held.values(), currentStage && currentStage.name, (n, total) => { btn.textContent = 'Exporting ' + Math.round(100 * n / total) + '%'; });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mugen-game.html'; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    $('log').textContent = 'Saved mugen-game.html (' + Math.round(blob.size / 1048576) + ' MB). It holds other people\'s characters and stages, so keep it to yourself.';
+  } catch (x) { $('log').textContent = 'Could not export: ' + x.message; console.error(x); }
+  btn.disabled = false; btn.textContent = 'Export game';
+};
+
+// ---- an exported game: no page around it, only "press to start" (browsers only allow full screen and sound after a press)
+async function startPacked() {
+  document.head.appendChild(document.createElement('style')).textContent =
+    'body.exported{background:#000;overflow:hidden}body.exported header,body.exported #log,body.exported #tmenu{display:none!important}' +
+    'body.exported canvas{position:fixed;left:50%;top:50%;margin:0;width:min(100vw,calc(100vh*4/3));transform:translate(-50%,-50%)}';
+  const veil = document.body.appendChild(document.createElement('div'));
+  veil.style.cssText = 'position:fixed;inset:0;z-index:10002;display:flex;align-items:center;justify-content:center;text-align:center;background:#000;color:#fff;font:600 24px system-ui;white-space:pre-line';
+  veil.textContent = 'Loading...';
+  await restoreSaved();
+  if (!fe) { veil.textContent = 'The game could not be started.\n' + $('log').textContent; return; }
+  veil.textContent = 'Press to start';
+  const go = e => {
+    e.preventDefault(); e.stopPropagation();
+    removeEventListener('keydown', go, true); veil.removeEventListener('pointerup', go);
+    veil.remove();
+    if (!document.fullscreenElement) toggleFullscreen();
+    game.audio.unlock(); input.clearKeys(); fe.open();
+  };
+  addEventListener('keydown', go, true); veil.addEventListener('pointerup', go);
+}
+
+if (packed) startPacked(); else if (remembering) restoreSaved();

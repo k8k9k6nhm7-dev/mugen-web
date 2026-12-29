@@ -134,7 +134,9 @@ function graftStockExits(ch) {
   }
 }
 function applyLocomotionShim(ch) {
-  const all = [...ch.states.values(), ...ch.common.values()];
+  // only the states actually in play count: a character's own Statedef 0 replaces the stock one, walk exit and all
+  // (MUGEN has walking, crouching and jumping built in, so such a character still moves there)
+  const all = [...ch.states.values(), ch.states.get(0) || ch.common.get(0)].filter(Boolean);
   const hasWalk = all.some(sd => (sd.controllers || []).some(c => c.type === 'changestate' && String(c.params.value || '').trim() === '20'));
   const hasWalkCmd = (ch.cmds || []).length && ch.states.get(-1) && (ch.states.get(-1).controllers || []).some(c => c.type === 'changestate' && String(c.params.value || '').trim() === '20');
   if (hasWalk || hasWalkCmd) return;
