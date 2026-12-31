@@ -286,8 +286,9 @@ export class Lifebar {
     const R = g.round, ps = g.players; if (ps.length < 2) return;
     const kinds = [0, 1].map(s => this.kinds[g.lbKind ? g.lbKind(s) : 'single']), fs = this.fontScale, W = 320;
     ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    const bare = g.opts && g.opts.demo && !g.opts.demo.bars;   // the demo fight: announcements only, no bars or clock
     for (let layer = 0; layer <= 2; layer++) {
-      ps.forEach((p, idx) => {
+      (bare ? [] : ps).forEach((p, idx) => {
         if (p.minion) return;
         const i = g.teams ? p.pn : idx, K = kinds[i & 1], lb = K.life[i];
         if (!lb || !lb.has) { if (layer === 2) this.drawExtra(ctx, p, this.top[i] ?? 0, W); return; }
@@ -339,10 +340,11 @@ export class Lifebar {
 
   drawCenter(ctx, g, R, fs, W) {
     const t = this.time;
-    if (t.font) this.text(ctx, t.font, R ? (R.curTime < 0 ? '' : String(Math.max(0, Math.ceil(R.curTime / t.fpc)))) : '99', t.pos[0] + t.off[0], t.pos[1] + t.off[1], fs);
+    const bare = g.opts && g.opts.demo && !g.opts.demo.bars;
+    if (t.font && !bare) this.text(ctx, t.font, R ? (R.curTime < 0 ? '' : String(Math.max(0, Math.ceil(R.curTime / t.fpc)))) : '99', t.pos[0] + t.off[0], t.pos[1] + t.off[1], fs);
     if (!R) return;
     // win icons
-    this.wi.p.forEach((wp, i) => {
+    if (!bare) this.wi.p.forEach((wp, i) => {
       const w = R.wins[i], n = Math.min(w, this.wi.upto), key = (R.winTypes && R.winTypes[i]) || [];
       for (let k = 0; k < n; k++) { const ty = key[k] || 'n'; const el = wp.icons[ty] || wp.icons.n; if (el) this.drawElem(ctx, el, wp.pos[0] + wp.io[0] * k, wp.pos[1] + wp.io[1] * k); }
       if (w > this.wi.upto && wp.font) this.text(ctx, wp.font, String(w), wp.pos[0] + wp.foff[0], wp.pos[1] + wp.foff[1], fs);

@@ -1,3 +1,4 @@
+import { recordInput, drawInputs } from './training.js';
 import { tickScore, drawScore } from './score.js';
 import { tickTime, drawTime } from './timeattack.js';
 import { BOSS_BUFF, tickBoss } from './boss.js';
@@ -131,6 +132,7 @@ export class Game {
   trainingTick() {
     const O = this.opts; if (!O || O.mode !== 'training' || !this.round) return;
     const fighting = this.round.roundState() === 2;
+    recordInput(this);
     if (O.damageNumbers) for (const p of this.players) trackDamage(this, p);   // also after the fight ends, so the killing blow shows
     if (!fighting) return;
     for (const p of this.players) {
@@ -530,7 +532,7 @@ export class Game {
     drawCaptureSmoke(this, ctx);
     drawMinionBars(this, ctx);
     drawStones(this, ctx);
-    drawDamage(this, ctx); drawTime(this, ctx); drawScore(this, ctx);
+    drawDamage(this, ctx); drawTime(this, ctx); drawScore(this, ctx); drawInputs(this, ctx);
     for (const e of this.explods) if (e.ontop) drawFrame(e.owner, e.anim, e.pos, e.facing, e.scale, e.owner, 0, allFx);
     drawFx(this, ctx);
     for (const s of this.sparks) {
@@ -554,12 +556,13 @@ export class Game {
     const bar = (p, x, w, rev) => { const lm = p.consts('data.life')[0]; ctx.fillStyle = '#300'; ctx.fillRect(x, 10, w, 8); ctx.fillStyle = '#e8c020'; const ww = w * Math.max(0, p.life) / lm; ctx.fillRect(rev ? x + w - ww : x, 10, ww, 8); ctx.fillStyle = '#fff'; ctx.font = '7px sans-serif'; ctx.fillText(p.c.name, rev ? x + w - 60 : x, 26); };
     const pw = (p, x) => { const mx = p.consts('data.power')[0]; ctx.fillStyle = '#123'; ctx.fillRect(x, 30, 80, 4); ctx.fillStyle = p.power >= 1000 ? '#6df' : '#36a'; ctx.fillRect(x, 30, 80 * Math.min(1, p.power / mx), 4); };
     const LB = this.lifebar && this.round;
-    if (LB) { this.lifebar.draw(ctx, this); } else { if (a) pw(a, 10); if (b) pw(b, 230); }
+    const bare = this.opts && this.opts.demo && !this.opts.demo.bars;
+    if (LB) { this.lifebar.draw(ctx, this); } else if (!bare) { if (a) pw(a, 10); if (b) pw(b, 230); }
     const style = this.comboStyle();
     if (style) this.combo?.draw(ctx, style, this.screenW);
     else for (const p of this.players) { const q = this.enemyOf(p); if (q && q.comboCount >= 2 && q.lastAttacker === p) { ctx.fillStyle = '#fd4'; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = p.side === 0 ? 'left' : 'right'; ctx.fillText(q.comboCount + ' HITS', p.side === 0 ? 10 : this.screenW - 10, 60); ctx.textAlign = 'left'; } }
     if (this.round && !LB) this.round.draw(ctx, this.screenW, this.screenH); else if (LB) {} else if (this.koTimer > 0) { ctx.fillStyle = '#fff'; ctx.font = 'bold 36px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('K.O.', this.screenW / 2, 100); ctx.textAlign = 'left'; }
-    if (!LB) { if (a) bar(a, 10, 130, false); if (b) bar(b, 180, 130, true); }
+    if (!LB && !bare) { if (a) bar(a, 10, 130, false); if (b) bar(b, 180, 130, true); }
     if (debug && a) { ctx.fillStyle = '#9f9'; ctx.font = '6px monospace'; ctx.fillText(`state ${a.stateNo} anim ${a.anim.no} t ${a.time} ctrl ${+a.ctrl} ${a.stateType}${a.moveType} ${a.physics} pos ${a.pos.map(v => v.toFixed(1))} vel ${a.vel.map(v => v.toFixed(1))}  cmds ${[...a.cmdSet].join(',')} mt ${a.moveType}`, 4, 232); }
   }
 }

@@ -41,6 +41,8 @@ function canGuard(d, h) {
   const g = h.guardflag.replace(/[+-]/g, '');
   if (!g) return false;
   if (d.stateType === 'L') return false;
+  // the training dummy told to guard: it guards high and low by itself, without walking backwards (Ikemen autoGuard)
+  if (d.dummyGuard && (d.ctrl || (d.stateNo >= 120 && d.stateNo < 160 && d.stateNo !== 140))) return d.stateType === 'A' ? g.includes('A') : /[MHL]/.test(g);
   const guarding = d.cmdSet.has('holdback') && (d.ctrl || (d.stateNo >= 120 && d.stateNo < 160 && d.stateNo !== 140));   // the guard stance itself counts, ctrl or not
   const aiGuard = d.aiGuard && d.ctrl;
   if (!guarding && !aiGuard) return false;

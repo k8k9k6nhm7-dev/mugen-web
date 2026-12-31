@@ -1,3 +1,4 @@
+import * as TR from './training.js';
 import { scoreTotal } from './score.js';
 import { Game, makeInput } from './game.js';
 import { loadCharacter } from './loader.js';
@@ -180,10 +181,19 @@ let acc = 0, last = performance.now();
 // Stage music only plays while a match is actually running: silent in menus, the pause menu, and hidden tabs
 function syncStageMusic() {
   const b = game.bgm; if (!b) return;
-  const want = !loading && !(fe && fe.active) && !paused && !document.hidden;
+  const want = !loading && !(fe && fe.active) && !paused && !document.hidden && !(game.opts && game.opts.demo && !game.opts.demo.playbgm);
   if (want && b.paused) b.play().catch(() => {}); else if (!want && !b.paused) b.pause();
 }
-let errShown = '', skipHeld = 0;
+let errShown = '', skipHeld = 0, demoHeld = 0;
+const demoOn = () => !!(game.opts && game.opts.demo) && !(fe && fe.active) && !loading;
+function endDemo() {
+  if (!game.opts || !game.opts.demo || !fe) return;
+  game.opts = null; game.audio.stopFighters(); demoHeld = 0; skipHeld = 0; input.clearKeys();
+  fe.endDemo();
+}
+// keys outside the game's buttons (Esc, Enter) and taps end it too
+addEventListener('keydown', e => { if (demoOn() && (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopImmediatePropagation(); endDemo(); } }, true);
+addEventListener('pointerdown', e => { if (demoOn()) { e.preventDefault(); e.stopPropagation(); endDemo(); } }, true);
 function frame(now) {
   acc += Math.min(100, now - last); last = now;
   syncStageMusic();
@@ -193,6 +203,12 @@ function frame(now) {
     while (acc >= 1000 / 60) { fe.tick(); acc -= 1000 / 60; }
     fe.draw(game.ctx || cv.getContext('2d'), cv.width, cv.height);
     requestAnimationFrame(frame); return;
+  }
+  // any button on the demo fight goes back to the title (Ikemen demo_mode cancel.key)
+  if (game.opts && game.opts.demo) {
+    const now = (input.mask(0, false) | input.mask(0, true) | input.mask(1, true)) & ~15;
+    if (now & ~demoHeld) { endDemo(); requestAnimationFrame(frame); return; }
+    demoHeld = now;
   }
   const mode = $('ai').value, versus = mode === 'human', watch = mode === 'watch', cpu = mode === 'cpu';
   const lvl = parseInt($('ailv').value, 10) || 4;
@@ -210,7 +226,9 @@ function frame(now) {
     let m2 = 0;
     if (watch) m = p1 ? cpuInput(game, p1, lvl) : 0;
     if (p2 && (cpu || watch)) m2 = cpuInput(game, p2, lvl2);
-    else if (p2 && !cpu) { p2.aiGuard = false; if (mode === 'human') m2 = input.mask(1, true); else if (mode === 'block') { m2 = back; } else if (mode === 'cblock') m2 = back | 2; else if (mode === 'jump') m2 = (game.tickCount % 90 < 5) ? 1 : 0; else if (mode === 'crouch') m2 = 2; }
+    if (p2) p2.dummyGuard = false;
+    if (p2 && !cpu && !watch && mode === 'stand' && game.opts && game.opts.mode === 'training') { p2.aiGuard = false; m2 = TR.dummyInput(game, p2); }
+    else if (p2 && !cpu && !watch) { p2.aiGuard = false; if (mode === 'human') m2 = input.mask(1, true); else if (mode === 'block') { m2 = back; } else if (mode === 'cblock') m2 = back | 2; else if (mode === 'jump') m2 = (game.tickCount % 90 < 5) ? 1 : 0; else if (mode === 'crouch') m2 = 2; }
     const ins = [watch ? m : m | touch.macroTick(), m2];
     for (let i = 2; i < game.players.length; i++) {            // partners: the brain drives them (P2's side only when P2 isn't a training dummy)
       if (game.players[i].minion) continue;
@@ -223,6 +241,7 @@ function frame(now) {
     if (held & ~skipHeld) game.skipPress = true;
     skipHeld = held;
     game.tick(ins); acc -= 1000 / 60 / game.speed();
+    if (game.opts && game.opts.demo && --game.opts.demo.left <= 0) { endDemo(); break; }
   }
   game.render($('dbg').checked); game.drawCover();
   if (pauseMenu.open) pauseDraw(game.ctx);
@@ -341,7 +360,8 @@ async function addMotif(files) {
   game.screenCombo = m.combo || null;
   if (fe) fe.close();
   fe = new FrontEnd(m, game.audio, input, () => roster, async (mode, c1, c2, pal1, pal2, stg, sel) => {
-    const okey = mode.arcade ? 'arcade' : mode.key === 'versus' ? 'vs' : mode.key; game.opts = settings.matchOpts(okey);
+    const okey = mode.arcade ? 'arcade' : mode.key === 'versus' ? 'vs' : mode.key === 'demo' ? 'watch' : mode.key; game.opts = settings.matchOpts(okey);
+    if (game.opts && mode.demo) Object.assign(game.opts, { mode: 'demo', demo: { ...mode.demo }, level: 8, level2: 8 });
     if (game.opts && mode.arcade) { game.opts.level = fe.arcadeLevel; game.opts.boss = fe.arc && fe.arc.perk; }
     // survival: single rounds, and your side starts with the health it had left
     // boss rush: the same single rounds and carried health (but you can continue)
@@ -354,8 +374,8 @@ async function addMotif(files) {
     if (game.opts) $('ailv').value = String(game.opts.level);
     if (stg && stg !== currentStage) { try { await game.setStage(stg.files, stg.defKey); currentStage = stg; } catch (x) { console.error(x); } }
     if (sel && sel.some(sd => sd.picks.length > 1)) startTeams(sel); else { game.players = []; place(c1, 0, pal1); place(c2, 1, pal2); }
-    paused = false; pauseMenu.open = false; if (game.bgm) game.bgm.currentTime = 0;
-    $('ai').value = mode.watch ? 'watch' : mode.cpu ? 'cpu' : mode.both ? (touch.enabled() && touch.touchOnly || (game.opts && game.opts.opponent === 'cpu') ? 'cpu' : 'human') : (game.opts && game.opts.dummy) || 'stand';   // a phone has no second keyboard
+    paused = false; pauseMenu.open = false; game.inputLog = []; if (game.bgm) game.bgm.currentTime = 0;
+    $('ai').value = mode.watch ? 'watch' : mode.cpu ? 'cpu' : mode.both ? (touch.enabled() && touch.touchOnly || (game.opts && game.opts.opponent === 'cpu') ? 'cpu' : 'human') : game.opts && game.opts.mode === 'training' ? TR.p2Mode() : 'stand';   // a phone has no second keyboard
     $('log').textContent = mode.title + ': ' + (sel ? sel.map(sd => sd.picks.map(pk => pk.entry.name).join(' + ')).join(' vs ') : c1.name + ' vs ' + c2.name);
   });
   fe.getStages = () => stageList;
@@ -482,6 +502,7 @@ game.onMatchEnd = R => {
   const w = R.wins, mw = R.matchWinner();
   const res = mw < 0 ? 'Match drawn' : game.sideName(mw) + (game.teams && game.teams[mw].n > 1 ? "'s team" : '') + ' wins the match';
   $('log').textContent = res + ' (' + w[0] + '-' + w[1] + ').' + (fe ? '' : ' Press Restart match to play again.');
+  if (game.opts && game.opts.demo) { const o = game.opts; setTimeout(() => { if (game.opts === o && R.done) endDemo(); }, 2000); return; }
   if (fe) setTimeout(() => {
     if (!R.done || fe.active) return;
     const mode = game.opts && game.opts.mode, arcade = mode === 'arcade' && fe.arc, carry = arcade && (game.opts.survival || game.opts.bossrush) ? survivalCarry(R) : null, ran = arcade && game.opts.timeattack ? game.opts.ticks : 0, score = arcade && game.opts.score ? scoreTotal(game) : null, then = arcade ? () => fe.arcadeAfter(mw === 0, carry, ran, score) : null, t = mw >= 0 && game.teams ? game.teams[mw] : null;
@@ -505,7 +526,17 @@ const pauseMenu = { open: false, sel: 0, prev: 0 };
 const LVWORD = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT'];
 function setAiLevel(d) { const n = Math.max(1, Math.min(8, (parseInt($('ailv').value, 10) || 4) + d)); $('ailv').value = String(n); $('log').textContent = 'AI level ' + n; return n; }
 const aiOn = () => ['watch', 'cpu'].includes($('ai').value);
-const pauseItems = () => ['CONTINUE', 'MOVE LIST', 'RESET MATCH', 'FULLSCREEN'].concat(aiOn() ? ['AI LEVEL ' + LVWORD[parseInt($('ailv').value, 10) || 4]] : [], fe ? ['EXIT TO MENU'] : []);
+const inTraining = () => !!(game.opts && game.opts.mode === 'training');
+const pauseItems = () => pauseMenu.sub ? TR.ROWS.map(r => r[1]).concat('BACK')
+  : ['CONTINUE', 'MOVE LIST'].concat(inTraining() ? ['TRAINING MENU'] : [], 'RESET MATCH', 'FULLSCREEN', aiOn() && !inTraining() ? ['AI LEVEL ' + LVWORD[parseInt($('ailv').value, 10) || 4]] : [], fe ? ['EXIT TO MENU'] : []);
+function trainingChange(i, step) {
+  const row = TR.ROWS[i]; if (!row) return;
+  if (row[0] === 'level') TR.cfg().level = parseInt($('ailv').value, 10) || 4;   // the page's selector may have moved it
+  TR.change(row[0], step);
+  if (row[0] === 'level') $('ailv').value = String(TR.cfg().level);
+  if (row[0] === 'control') $('ai').value = TR.p2Mode();
+}
+const closeSub = () => { pauseMenu.sub = false; pauseMenu.sel = pauseItems().indexOf('TRAINING MENU'); };
 const isForm = t => t && /^(input|textarea|select|button)$/i.test(t.tagName || '');
 // page shortcuts (work anywhere except while typing in a form control): F2 menu, F3 cycle P2 mode, F7/F8 AI level -/+
 addEventListener('keydown', e => {
@@ -528,11 +559,13 @@ function hotkey(e) {
   else if (e.key === 'F4' && !e.ctrlKey && game.round) { game.round.start(); e.preventDefault(); }
 }
 // controller: Back/Select = Esc (menu back, or the pause menu in a match); say when one is found
-input.onBack(() => { if (loading) return; if (fe && fe.active) fe.esc = true; else togglePauseMenu(); });
+input.onBack(() => { if (loading) return; if (demoOn()) { endDemo(); return; } if (fe && fe.active) fe.esc = true; else togglePauseMenu(); });
 addEventListener('gamepadconnected', e => { $('log').textContent = 'Controller connected: ' + (e.gamepad.id || 'gamepad').replace(/\s*\(.*$/, '') + ' (pad ' + (e.gamepad.index + 1) + ' = player ' + (e.gamepad.index === 0 ? '1' : '2') + ')'; });
-function togglePauseMenu() { if (!game.players.length) return; if (moves.isOpen()) { moves.close(); return; } pauseMenu.open = !pauseMenu.open; pauseMenu.sel = 0; pauseMenu.prev = ~0; paused = pauseMenu.open; }
+function togglePauseMenu() { if (!game.players.length) return; if (moves.isOpen()) { moves.close(); return; } if (pauseMenu.open && pauseMenu.sub) { closeSub(); return; } pauseMenu.sub = false; pauseMenu.open = !pauseMenu.open; pauseMenu.sel = 0; pauseMenu.prev = ~0; paused = pauseMenu.open; }
 function pauseAct(i) {
   const it = pauseItems()[i] || '';
+  if (pauseMenu.sub) { if (it === 'BACK') closeSub(); else trainingChange(i, 1); return; }
+  if (it === 'TRAINING MENU') { pauseMenu.sub = true; pauseMenu.sel = 0; return; }
   if (it.startsWith('AI LEVEL')) { const n = parseInt($('ailv').value, 10) || 4; setAiLevel(n >= 8 ? -7 : 1); return; } // stays open: cycles 1-8
   if (it === 'MOVE LIST') { pauseMenu.open = false; pauseMenu.prev = ~0; moves.open(); return; }          // stays paused underneath
   pauseMenu.open = false; paused = false;
@@ -573,6 +606,7 @@ function pauseTick() {
   if (!pauseMenu.open) return;
   const m = input.mask(0, true) | input.mask(1, true), n = pauseItems().length, e = m & ~pauseMenu.prev; pauseMenu.prev = m;
   if (e & 1) pauseMenu.sel = (pauseMenu.sel + n - 1) % n; else if (e & 2) pauseMenu.sel = (pauseMenu.sel + 1) % n;
+  else if ((e & 12) && pauseMenu.sub) trainingChange(pauseMenu.sel, e & 4 ? -1 : 1);
   else if ((e & 12) && (pauseItems()[pauseMenu.sel] || '').startsWith('AI LEVEL')) setAiLevel(e & 4 ? -1 : 1);
   else if (e & (16 | 32 | 64 | 128 | 256 | 512 | 1024)) pauseAct(pauseMenu.sel);
 }
@@ -580,7 +614,16 @@ function pauseDraw(ctx) {
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, cv.width, cv.height);
   const items = pauseItems(), m = fe && fe.m;
-  if (m) {
+  if (pauseMenu.sub) {   // training menu: the choice beside each name
+    const k = m ? m.W / 640 : 1, W = m ? m.W : 960, H = m ? m.H : 720;
+    ctx.scale(cv.width / W, cv.height / H); ctx.textAlign = 'center'; ctx.lineJoin = 'round';
+    const write = (t, x, y, on, size) => { ctx.font = 'bold ' + size + 'px sans-serif'; ctx.lineWidth = size / 5; ctx.strokeStyle = '#000'; ctx.fillStyle = on ? '#fd4' : '#fff'; ctx.strokeText(t, x, y); ctx.fillText(t, x, y); };
+    write('TRAINING MENU', W / 2, H * 0.17, false, H / 16);
+    items.forEach((t, i) => {
+      const y = H * (0.28 + i * 0.07), on = i === pauseMenu.sel, row = TR.ROWS[i];
+      if (row) { write(t, W * 0.32, y, on, H / 26); write((on ? '◀ ' : '') + TR.valueName(row[0]) + (on ? ' ▶' : ''), W * 0.69, y, on, H / 26); } else write(t, W / 2, y, on, H / 26);
+    });
+  } else if (m) {
     ctx.scale(cv.width / m.W, cv.height / m.H);
     const mn = fe.menu; items.forEach((t, i) => m.font(ctx, i === pauseMenu.sel ? mn.act : mn.font, t, m.W / 2, 190 + i * mn.spacing[1]));
     m.font(ctx, mn.font, 'PAUSED', m.W / 2, 140);
@@ -595,9 +638,11 @@ cv.addEventListener('pointerdown', e => {
   if (!pauseMenu.open || (fe && fe.active)) return;
   const r = cv.getBoundingClientRect(), n = pauseItems().length, py = (e.clientY - r.top) / r.height;
   let i;
-  if (fe && fe.m) { const sp = fe.menu.spacing[1] || 27, y = py * fe.m.H; i = Math.floor((y - 190 + sp * 0.8) / sp); }   // same layout as pauseDraw (motif units)
+  if (pauseMenu.sub) i = Math.round((py - 0.27) / 0.07);
+  else if (fe && fe.m) { const sp = fe.menu.spacing[1] || 27, y = py * fe.m.H; i = Math.floor((y - 190 + sp * 0.8) / sp); }   // same layout as pauseDraw (motif units)
   else { const y = py * 720; i = Math.floor((y - 330 + 32) / 46); }                                              // plain layout (canvas px)
-  if (i >= 0 && i < n) { pauseMenu.sel = i; pauseAct(i); } else { pauseMenu.open = false; paused = false; }
+  if (i >= 0 && i < n) { pauseMenu.sel = i; if (pauseMenu.sub && TR.ROWS[i] && (e.clientX - r.left) / r.width < 0.5) trainingChange(i, -1); else pauseAct(i); }
+  else if (pauseMenu.sub) closeSub(); else { pauseMenu.open = false; paused = false; }
 });
 
 // ---- fullscreen (Alt+Enter, the button, or the pause menu). Esc is held back from the browser where the keyboard-lock API allows it.

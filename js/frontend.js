@@ -9,7 +9,7 @@ import { buildLadder, rampLevel, randomPool, rankOf, survivalFoes, bossLadder, b
 import { pickPerk, perkInfo } from './boss.js';
 import { Storyboard } from './storyboard.js';
 import { clock, bestTime, saveTime } from './timeattack.js';
-import { HiscoreScreen, placeOf } from './hiscore.js';
+import { HiscoreScreen, placeOf, table } from './hiscore.js';
 
 const MODES = [
   { key: 'arcade', label: 'ARCADE', title: 'ARCADE', both: false, cpu: true, arcade: true },
@@ -62,6 +62,9 @@ export class FrontEnd {
     this.items = MODES.map(m => ({ ...m, label: (T.get('menu.itemname.' + m.key) || m.label).replace(/^"|"$/g, '') }));
     this.sel = 0; this.opt = new OptionsScreen(this); this.hi = new HiscoreScreen(this);
     const n = (k, d) => { const v = nums(S.get(k)); return v.length ? v : d; };
+    // [Demo Mode] (Ikemen main.f_demo): the title screen left alone plays a computer fight; times are in ticks
+    const D = motif.sec('Demo Mode'), nd = (k, d) => { const v = parseInt(D.get(k) ?? '', 10); return Number.isFinite(v) ? v : d; };
+    this.demo = { on: nd('enabled', 1) !== 0, wait: Math.max(60, nd('title.waittime', 600)), end: Math.max(300, nd('fight.endtime', 1500)), playbgm: !!nd('fight.playbgm', 0), stopbgm: !!nd('fight.stopbgm', 0), bars: !!nd('fight.bars.display', 0), cycles: Math.max(0, nd('intro.waitcycles', 1)), idle: 0, shown: 0 };
     // [VS Screen] (Ikemen motif.go vs_screen): time counts after the fade-in, p1/p2 portrait + name, match text
     const VS = motif.sec('VS Screen'), nv = (k, d) => { const v = nums(VS.get(k)); return v.length ? v : d; };
     this.V = {
@@ -123,7 +126,7 @@ export class FrontEnd {
   // ---- lifecycle
   sync() { const a = this.input.mask(0, true), b = this.input.mask(1, true); this.prev = [a, b, a | b]; this.hold = [0, 0, 0]; }
   open() { this.active = true; this.sync(); this.goTitle(); }
-  close() { this.active = false; if (this.story) { if (this.story.sb) this.story.sb.dispose(); this.story = null; } this.stopBgm(); if (this.alarm) { this.alarm(); this.alarm = null; } }
+  close(keepMusic = false) { this.active = false; if (this.story) { if (this.story.sb) this.story.sb.dispose(); this.story = null; } if (!keepMusic) this.stopBgm(); if (this.alarm) { this.alarm(); this.alarm = null; } }
   // ---- arcade (Ikemen: pick your side once, then fight down a ladder; lose and you get a countdown to continue)
   startArcade() {
     const mine = this.c[0].picks.map(p => ({ ...p })), foe = this.team[1];
@@ -334,7 +337,7 @@ export class FrontEnd {
     ctx.restore();
     m.drawBG(ctx, m.victoryBG, 1);
   }
-  goTitle() { if (this.story) { if (this.story.sb) this.story.sb.dispose(); this.story = null; } this.arc = null; this.state = 'title'; this.t = 0; this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); this.playBgm('title'); }
+  goTitle() { this.demo.idle = 0; if (this.story) { if (this.story.sb) this.story.sb.dispose(); this.story = null; } this.arc = null; this.state = 'title'; this.t = 0; this.m.resetBG(this.m.titleBG); this.startFade(-1, this.fadeLen); this.playBgm('title'); }
   goSelect(mode) {
     this.startArm = [false, false];
     this.sync(); this.mode = mode; this.state = 'select'; this.t = 0; this.m.resetBG(this.m.selectBG);
@@ -487,9 +490,32 @@ export class FrontEnd {
   tickTitle() {
     const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
     if (this.fadeDir > 0) return;
+    // nothing held and nothing tapped for long enough: show the demo
+    const D = this.demo, held = this.input.mask(0, true) | this.input.mask(1, true);
+    D.idle = e || held || this.kbd ? 0 : D.idle + 1;
+    if (D.on && D.idle >= D.wait) { D.idle = 0; this.startDemo(); return; }
     if (e & 1) this.move(-1); else if (e & 2) this.move(1);
     else if (e & (BTN & ~15)) this.pick(this.sel);
     if (this.kbd) this.kbd = 0;
+  }
+  // two random characters (never a Boss-ranked one), computer against computer on a random stage
+  startDemo() {
+    const pool = randomPool(this.getRoster()); if (!pool.length) return;
+    const one = () => pool[Math.floor(Math.random() * pool.length)];
+    const a = one(); let b = one(); for (let i = 0; i < 20 && b === a && pool.length > 1; i++) b = one();
+    const palA = pickPal(a.ch, 1, -1), palB = pickPal(b.ch, 1, a === b ? palA : -1);
+    const st = this.getStages ? this.getStages() : [], stage = st.length ? st[Math.floor(Math.random() * st.length)] : null;
+    const mode = { key: 'demo', title: 'DEMO', watch: true, demo: { left: this.demo.end, bars: this.demo.bars, playbgm: this.demo.playbgm } };
+    this.startFade(1, this.fadeLen, () => {
+      this.close(!this.demo.stopbgm && !this.demo.playbgm);
+      this.onStart(mode, a.ch, b.ch, palA, palB, stage, [{ mode: 'single', picks: [{ entry: a, pal: palA }] }, { mode: 'single', picks: [{ entry: b, pal: palB }] }]);
+    });
+  }
+  // back from the demo: the title again, or the arcade high scores first after every few demos (Ikemen intro.waitcycles)
+  endDemo() {
+    this.active = true; this.sync(); const D = this.demo;
+    if (++D.shown > D.cycles && table('arcade').length) { D.shown = 0; this.goScores(); this.hi.hold = 360; this.playBgm('title'); }
+    else this.goTitle();
   }
   move(d) { this.sel = (this.sel + d + this.items.length) % this.items.length; this.snd(this.menu.move); }
   pick(i) { this.sel = i; this.snd(this.menu.done); this.startFade(1, this.fadeLen, () => (this.items[i].options ? this.goOptions() : this.items[i].scores ? this.goScores() : this.goSelect(this.items[i]))); }
@@ -624,6 +650,7 @@ export class FrontEnd {
   }
   // pointer: coordinates already in motif space
   tap(x, y) {
+    this.demo.idle = 0;
     if (!this.active || this.fadeDir > 0) return;
     if (['story', 'versus', 'warning', 'victory', 'continue', 'gameover', 'ending'].includes(this.state)) { this.tapSkip = true; return; }
     if (this.state === 'options') { this.opt.tap(x, y); return; }

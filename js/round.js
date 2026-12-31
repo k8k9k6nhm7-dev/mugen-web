@@ -235,12 +235,15 @@ export class Round {
   draw(ctx, W, H) {
     const C = this.cfg, ps = this.players;
     ctx.save(); ctx.textAlign = 'center';
+    const o = this.g.opts, bare = o && o.demo && !o.demo.bars;   // the demo fight: announcements only
     // timer
+    if (!bare) {
     ctx.fillStyle = '#111'; ctx.fillRect(W / 2 - 14, 6, 28, 16);
     ctx.strokeStyle = '#ccc'; ctx.lineWidth = 0.7; ctx.strokeRect(W / 2 - 14, 6, 28, 16);
     ctx.fillStyle = this.curTime > 0 && this.curTime < 10 * 60 ? '#f66' : '#fff'; ctx.font = 'bold 13px sans-serif'; ctx.fillText(this.timerText(), W / 2, 19);
+    }
     // round wins
-    [0, 1].forEach(i => {
+    if (!bare) [0, 1].forEach(i => {
       for (let k = 0; k < this.need(i); k++) {
         const x = i === 0 ? 14 + k * 9 : W - 14 - k * 9;
         ctx.beginPath(); ctx.arc(x, 40, 3, 0, 7); ctx.fillStyle = k < this.wins[i] ? '#fc2' : '#333'; ctx.fill(); ctx.strokeStyle = '#999'; ctx.stroke();

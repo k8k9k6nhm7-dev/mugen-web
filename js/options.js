@@ -1,6 +1,7 @@
 // The OPTIONS page of the title menu: one tab each for VS, Training and Watch (round time, life, rounds, difficulty, team rules ...),
 // one for the controls (key remapping) and one for sound. Drawn with the screenpack's own fonts and background.
-import { settings, TIMES, ACTIONS, DEFAULT_KEYS, DEFAULT_PAD, DUMMIES, keyName, padButtonName } from './settings.js';
+import { settings, TIMES, ACTIONS, DEFAULT_KEYS, DEFAULT_PAD, keyName, padButtonName } from './settings.js';
+import { ROWS, cfg } from './training.js';
 
 const LEVELS = ['1 EASIEST', '2', '3', '4 NORMAL', '5', '6', '7', '8 HARDEST'];
 const pct = v => v + '%';
@@ -20,7 +21,7 @@ export class OptionsScreen {
     const bool = (label, get, set) => ({ t: 'list', label, get, set, vals: [[false, 'OFF'], [true, 'ON']] });
     const r = [];
     if (m === 'vs') r.push(list('OPPONENT', () => D.opponent, v => { D.opponent = v; }, [['human', '2P HUMAN'], ['cpu', 'CPU']]));
-    if (m === 'training') r.push(list('DUMMY', () => D.dummy, v => { D.dummy = v; }, DUMMIES));
+    if (m === 'training') { cfg(); for (const [k, label, choices] of ROWS) if (k !== 'level') r.push(list(label, () => D[k], v => { D[k] = v; }, choices)); }
     if (m === 'watch') { r.push(list('P1 DIFFICULTY', () => D.level, v => { D.level = v; }, LEVELS.map((l, i) => [i + 1, l]))); r.push(list('P2 DIFFICULTY', () => D.level2, v => { D.level2 = v; }, LEVELS.map((l, i) => [i + 1, l]))); }
     else r.push(list(m === 'training' ? 'DUMMY DIFFICULTY' : 'CPU DIFFICULTY', () => D.level, v => { D.level = v; }, LEVELS.map((l, i) => [i + 1, l])));
     r.push(num('P1 LIFE', () => D.life[0], v => { D.life[0] = v; }, 30, 300, 10, pct), num('P2 LIFE', () => D.life[1], v => { D.life[1] = v; }, 30, 300, 10, pct));

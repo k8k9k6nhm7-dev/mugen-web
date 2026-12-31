@@ -35,7 +35,7 @@ export const tableKeys = () => {
 export class HiscoreScreen {
   constructor(fe) { this.fe = fe; this.last = 'AAA'; }
   enter(run, then) { this.run = run; this.then = then; this.typing = true; this.name = [...this.last]; this.pos = 0; this.t = 0; this.key = tableKey(run); this.mark = -1; }
-  browse(then) { this.run = null; this.then = then; this.typing = false; this.page = 0; this.key = tableKeys()[0]; this.t = 0; this.mark = -1; }
+  browse(then) { this.hold = 0; this.run = null; this.then = then; this.typing = false; this.page = 0; this.key = tableKeys()[0]; this.t = 0; this.mark = -1; }
   spin(d) { const n = LETTERS.length; this.name[this.pos] = LETTERS[(LETTERS.indexOf(this.name[this.pos]) + d + n) % n]; this.fe.snd(this.fe.menu.move); }
   next() {
     this.fe.snd(this.fe.menu.done);
@@ -56,7 +56,7 @@ export class HiscoreScreen {
       return;
     }
     if (!this.run) { if (e & 4) this.turn(-1); else if (e & 8) this.turn(1); }
-    if ((e & ~15 && this.t > 20) || esc || (this.run && this.t > 600)) this.leave();
+    if ((e & ~15 && this.t > 20) || esc || (this.run && this.t > 600) || (this.hold && this.t >= this.hold)) this.leave();
   }
   // x, y in 640x480 terms
   tap(x, y) {
