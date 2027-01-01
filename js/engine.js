@@ -146,6 +146,8 @@ export class Player {
   consts(name) {
     if (this._lm && name === 'data.life') return this._lm;
     const v = this.c.consts[name] || DEFAULT_CONSTS[name] || [0];
+    const ph = (this.root || this).phase;   // a phased boss (boss.js) has its own attack and defence per phase
+    if (ph && (name === 'data.attack' || name === 'data.defence')) { const t = (this.root || this).c.consts['data.mugenweb.phase.' + name.slice(5)]; if (t && t[ph - 1]) return [t[ph - 1]]; }
     if (this.boss && name === 'data.attack') return [v[0] * BOSS_BUFF.attack * (this.boss.perk === 'berserk' && this.life < this.consts('data.life')[0] * 0.4 ? 1.35 : 1)];
     if (this.boss && name === 'data.defence') return [v[0] * BOSS_BUFF.defence];
     return v;

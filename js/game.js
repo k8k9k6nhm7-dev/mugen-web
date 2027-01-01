@@ -2,7 +2,7 @@ import { stunInput, stunTick, drawStun, drawStunBars } from './stun.js';
 import { recordInput, drawInputs } from './training.js';
 import { tickScore, drawScore } from './score.js';
 import { tickTime, drawTime } from './timeattack.js';
-import { BOSS_BUFF, tickBoss } from './boss.js';
+import { BOSS_BUFF, tickBoss, tickPhases, drawPhases } from './boss.js';
 import { tickDust, drawDust, drawCaptives, drawCaptureSmoke, isCaptured } from './dust.js';
 import { drawStones } from './stones.js';
 import { trackDamage, drawDamage } from './dmgnum.js';
@@ -231,6 +231,7 @@ export class Game {
     const R = this.round;
     const mine = (h) => !cine || h.root === cine;
     for (const p of this.players) if (live(p)) p.step(true); else p.updateCommandsOnly();
+    tickPhases(this);
     if (R) R.step();
     tickMinions(this);
     tickBoss(this);
@@ -246,6 +247,7 @@ export class Game {
     this.cineStep(cine);
     if (!R || R.canHit()) resolveHits(this);
     stunTick(this);
+    tickPhases(this);
     for (const p of this.chars()) {
       const b = p.boundTo;
       if (b) { if (b.t < 0 || b.t-- > 0) { p.pos[0] = b.who.pos[0] + b.x * b.who.facing; p.pos[1] = b.who.pos[1] + b.y; if (b.face) p.facing = b.who.facing * b.face; } else p.boundTo = null; }
@@ -532,6 +534,7 @@ export class Game {
       if (debug && f) { ctx.save(); ctx.translate(pr.pos[0], pr.pos[1]); ctx.scale(pr.facing, 1); ctx.lineWidth = 0.5; ctx.strokeStyle = '#f44'; for (const [x1, y1, x2, y2] of f.clsn1) ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); ctx.restore(); }
     }
     drawCaptureSmoke(this, ctx);
+    drawPhases(this, ctx);
     drawStun(this, ctx);
     drawMinionBars(this, ctx);
     drawStones(this, ctx);

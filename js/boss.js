@@ -35,3 +35,77 @@ export function tickBoss(g) {
     }
   }
 }
+
+// ---- Phased bosses (an extension of this game). A fighter with [Data] `mugenweb.phases = 3` fights in three: as normal down to
+// half health (1), changed below half (2), and when a blow would finish them they get up again at full health (3). Their colour,
+// attack and defence for each come from `mugenweb.phase.pal` / `.attack` / `.defence`.
+const phased = p => !p.minion && !!(p.c.consts['data.mugenweb.phases'] || [])[0];
+const SHIFT = 90, BURST = 130;
+
+function enterPhase(g, p, n) {
+  p.phase = n; p.palSel = (p.c.consts['data.mugenweb.phase.pal'] || [])[n - 1] || p.palSel;
+  for (const h of g.helpers) if (h.root === p) h.palSel = p.palSel;
+}
+
+// down on their feet, free, and untouchable for a moment
+function rise(g, p) {
+  for (const q of g.players) if (q !== p) q.targets = q.targets.filter(t => t !== p);
+  p.stateOwner = null; p.boundTo = null; p.hitPauseTime = 0; p.gh = {}; p.dust = null; p.hitdef = null;
+  p.pos[1] = 0; p.vel = [0, 0]; p.stateType = 'S'; p.moveType = 'I'; p.physics = 'S';
+  p.enterState(0, { ctrl: true }); p.ctrl = true;
+}
+
+// everyone nearby, and anyone they were holding, is blown away
+function burst(g, p) {
+  for (const q of g.players) {
+    if (q.side === p.side || q.life <= 0) continue;
+    if (q.stateOwner !== p && Math.abs(q.pos[0] - p.pos[0]) > BURST) continue;
+    q.stateOwner = null; q.boundTo = null; p.targets = p.targets.filter(t => t !== q);
+    const gh = q.gh = { ...(q.gh || {}) }; gh.fall = 1; gh.yaccel ||= q.consts('movement.yaccel')[0];
+    q.facing = p.pos[0] >= q.pos[0] ? 1 : -1; q.ctrl = false; q.enterState(5050, {});
+    q.stateType = 'A'; q.moveType = 'H'; q.physics = 'N'; q.vel = [-4, -6]; q.pos[1] = Math.min(q.pos[1], -1);
+  }
+}
+
+// run after anything that can take life away, and before the round looks for a knockout
+export function tickPhases(g) {
+  const R = g.round;
+  for (const p of g.players) {
+    if (!phased(p)) continue;
+    if (!p.phase) enterPhase(g, p, 1);
+    if (!R || R.roundState() !== 2 || p.phase >= 3) continue;
+    const mx = max(p);
+    if (p.life <= 0 && p.phase === 2) {
+      enterPhase(g, p, 3); p.life = mx; p.redLife = mx; p.snapped = false;
+      rise(g, p); shift(g, p, [255, 60, 40]);
+    } else if (p.phase === 1 && p.life <= mx / 2) {
+      // a blow too big for the first half still stops here, so the second phase always happens
+      if (p.life <= 0) { p.life = Math.round(mx / 2); p.redLife = p.life; p.snapped = false; rise(g, p); }
+      else if (p.moveType === 'H') rise(g, p);
+      enterPhase(g, p, 2); shift(g, p, [90, 40, 160]);
+    }
+  }
+}
+
+function shift(g, p, col) {
+  burst(g, p); p.armorInv = SHIFT; p.phaseFx = { at: g.tickCount, col };
+  p.palfx = { t: 0, time: 45, add: col, mul: [256, 256, 256], sinadd: [0, 0, 0], sinaddP: 0, sinmul: [0, 0, 0], sinmulP: 0, sincolor: 0, sincolorP: 0, sinhue: 0, sinhueP: 0, sinscroll: 0, sinscrollP: 0, scroll: 0, color: 1, invertall: 0, invb: 0, hue: 0 };
+  g.shake = { t: 30, time: 30, freq: 60, ampl: 6, phase: 0 };
+}
+
+// the shockwave: two rings racing outward and a column of light
+export function drawPhases(g, ctx) {
+  for (const p of g.players) {
+    const f = p.phaseFx; if (!f) continue;
+    const t = g.tickCount - f.at; if (t < 0 || t > 45) continue;
+    const k = t / 45, x = p.pos[0], y = Math.min(0, p.pos[1]) - 45, c = f.col.join(',');
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (const d of [0, 0.18]) {
+      const q = k - d; if (q <= 0) continue;
+      ctx.strokeStyle = `rgba(${c},${Math.max(0, 1 - q)})`; ctx.lineWidth = 7 * (1 - q) + 1;
+      ctx.beginPath(); ctx.ellipse(x, y, q * 190, q * 120, 0, 0, 7); ctx.stroke();
+    }
+    ctx.fillStyle = `rgba(${c},${0.45 * (1 - k)})`; ctx.fillRect(x - 22 * (1 - k) - 4, y - 300, 44 * (1 - k) + 8, 345);
+    ctx.restore();
+  }
+}

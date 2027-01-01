@@ -59,7 +59,7 @@ export class Round {
         p.life = Math.max(1, Math.round(carry * p.consts('data.life')[0]));
         if (g.teams && g.teams[0].mode === 'turns' && !g.players.includes(p)) p.keepLife = p.life;   // still waiting to come in
       }
-      p.redLife = p.life; p.koT = 0; p.tagInv = 0; p.snapped = false;
+      p.redLife = p.life; p.phase = 0; p.phaseFx = null; p.koT = 0; p.tagInv = 0; p.snapped = false;
       p.pos = [this.startPosX(sd, sl), 0]; p.vel = [0, 0]; p.facing = g.startPos ? g.startPos[sd].facing : (sd === 0 ? 1 : -1);
       p.gh = {}; p.nhb = []; p.targets = []; p.stateOwner = null; p.boundTo = null; p.hitPauseTime = 0; p.hist = []; p.dust = null;
       const kv = (p.c.consts['data.mugenweb.keepvar'] || [])[0], kept = kv >= 0 && this.roundNo > 1 ? p.vars[kv] : 0; p.vars.fill(0); if (kept) p.vars[kv] = kept; p.fvars.fill(0); p.comboCount = 0; p.juggleUsed = 0; p.overAlive = false; p.assert = new Set(); p.assertPrev = new Set();
