@@ -1,13 +1,15 @@
 // Training menu, with Ikemen GO's choices (menu.lua / training.zss): dummy control, AI level, stance, guarding, fall
-// distance and button jam (no W Jump or Fall Recovery: the engine has no air jumps or recovery states yet); plus an input history for player 1. The choices live in settings.d.training.
+// recovery, distance and button jam; plus an input history for player 1. The choices live in settings.d.training.
 import { settings } from './settings.js';
+import { canRecover } from './engine.js';
 
 const LEVELS = [1, 2, 3, 4, 5, 6, 7, 8].map(n => [n, String(n)]);
 export const ROWS = [
   ['control', 'DUMMY CONTROL', [['coop', 'COOPERATIVE'], ['ai', 'AI'], ['manual', 'MANUAL']]],
   ['level', 'AI LEVEL', LEVELS],
-  ['stance', 'DUMMY MODE', [['stand', 'STAND'], ['crouch', 'CROUCH'], ['jump', 'JUMP']]],
+  ['stance', 'DUMMY MODE', [['stand', 'STAND'], ['crouch', 'CROUCH'], ['jump', 'JUMP'], ['wjump', 'W JUMP']]],
   ['guard', 'GUARD MODE', [['none', 'NONE'], ['auto', 'AUTO'], ['all', 'ALL'], ['random', 'RANDOM']]],
+  ['recovery', 'FALL RECOVERY', [['none', 'NONE'], ['ground', 'GROUND'], ['air', 'AIR'], ['random', 'RANDOM']]],
   ['distance', 'DISTANCE', [['any', 'ANY'], ['close', 'CLOSE'], ['medium', 'MEDIUM'], ['far', 'FAR']]],
   ['jam', 'BUTTON JAM', [['none', 'NONE'], [16, 'A'], [32, 'B'], [64, 'C'], [128, 'X'], [256, 'Y'], [512, 'Z'], [1024, 'START']]],
   ['inputs', 'INPUT DISPLAY', [[true, 'ON'], [false, 'OFF']]],
@@ -32,11 +34,15 @@ export const p2Mode = () => ({ ai: 'cpu', manual: 'human' }[cfg().control] || 's
 
 // ---- the cooperative dummy, one call per game tick: returns the buttons it holds
 export function dummyInput(g, p) {
-  const T = cfg(), R = g.round, s = p.training || (p.training = { guard: 0 });
+  const T = cfg(), R = g.round, s = p.training || (p.training = { guard: 0, air: 0 });
   p.dummyGuard = false;
   if (!R || R.roundState() !== 2) return 0;
   if (p.moveType === 'H' || p.stateNo === 5120) s.guard = 15; else if (s.guard > 0) s.guard--;
   p.dummyGuard = T.guard === 'all' || (T.guard === 'auto' && s.guard > 0) || (T.guard === 'random' && Math.random() < 0.5);
+  if (T.recovery !== 'none' && p.moveType === 'H' && p.stateType === 'A' && canRecover(p)) {
+    const low = p.vel[1] > 0 && p.pos[1] >= p.consts('movement.air.gethit.groundrecover.ground.threshold')[0];
+    if ((T.recovery === 'ground' && low) || (T.recovery === 'air' && !low) || (T.recovery === 'random' && Math.random() < 0.1)) p.cpuPress = 'recovery';
+  }
   const jam = T.jam !== 'none' && g.tickCount % 4 < 2 ? T.jam : 0;
   const q = g.enemyOf(p), fwd = p.facing === 1 ? 8 : 4, back = p.facing === 1 ? 4 : 8;
   if (T.distance !== 'any' && q) {
@@ -50,6 +56,10 @@ export function dummyInput(g, p) {
   }
   if (T.stance === 'crouch') return 2 | jam;
   if (T.stance === 'jump') return 1 | jam;
+  if (T.stance === 'wjump') {
+    if (p.stateType !== 'A') { s.air = 0; return 1 | jam; }
+    if (p.vel[1] > -1 && s.air < 2) { s.air++; return (s.air > 1 ? 1 : 0) | jam; }   // let go for a tick, then up again near the top
+  }
   return jam;
 }
 

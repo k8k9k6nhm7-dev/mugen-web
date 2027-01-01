@@ -17,7 +17,9 @@ const DEFAULT_CONSTS = {
   'movement.air.gethit.airrecover.threshold': [-1], 'movement.air.gethit.airrecover.yaccel': [0.35], 'movement.air.gethit.trip.groundlevel': [15],
   'movement.down.bounce.offset': [0, 20], 'movement.down.bounce.yaccel': [0.4], 'movement.down.bounce.groundlevel': [12], 'movement.down.friction.threshold': [0.05],
   'velocity.walk.fwd': [2.4], 'velocity.walk.back': [-2.2], 'velocity.run.fwd': [4.6, 0], 'velocity.run.back': [-4.5, -3.8],
-  'velocity.jump.neu': [0, -8.4], 'velocity.jump.back': [-2.55], 'velocity.jump.fwd': [2.5],
+  'velocity.jump.neu': [0, -8.4], 'velocity.jump.back': [-2.55], 'velocity.jump.fwd': [2.5], 'movement.airjump.height': [35],
+  'velocity.air.gethit.groundrecover': [-0.15, -3.5], 'velocity.air.gethit.airrecover.mul': [0.5, 0.2], 'velocity.air.gethit.airrecover.add': [0, -4.5],
+  'velocity.air.gethit.airrecover.up': [-2], 'velocity.air.gethit.airrecover.down': [1.5], 'velocity.air.gethit.airrecover.back': [-1], 'velocity.air.gethit.airrecover.fwd': [0],
 };
 
 // ------------------------------------------------------------ triggers
@@ -337,6 +339,14 @@ export class Player {
   // AI level driving this fighter: the side's level, or (for a partner of a human side) the partner level
   aiLvl() { const l = (this.g.aiLevels || [])[this.side] || 0; return this.slot > 0 && !this.isHelper ? (this.partnerLvl || 0) : l; }
   shouldFaceP2() { const e = p2of(this); if (!e || (e.assertPrev || e.assert).has('noturntarget')) return false; return (e.pos[0] - this.pos[0]) * this.facing < 0; }
+  // MUGEN/Ikemen air jump: a fresh press of up while airborne with control, high enough, and jumps left -> state 45
+  airJump() {
+    const up = !!(this.input & KEY.U), pressed = up && !this.upHeld; this.upHeld = up;
+    if (this.stateType !== 'A') { this.airJumps = 0; return; }
+    if (!pressed || !this.ctrl || this.hitPauseTime > 0 || this.assertPrev.has('noairjump') || this.assertPrev.has('nohardcodedkeys')) return;
+    if ((this.airJumps || 0) >= (this.consts('movement.airjump.num')[0] || 0) || this.pos[1] > -this.consts('movement.airjump.height')[0] || !this.getState(45)) return;
+    this.airJumps = (this.airJumps || 0) + 1; this.changeState(45);
+  }
   autoTurn() {
     if (this.isHelper || this.assertPrev.has('noautoturn') || !this.shouldFaceP2()) return;
     if (this.stateType === 'S' && this.anim.no !== 5 && this.c.anims.has(5)) this.setAnim(5, 0);
@@ -352,6 +362,7 @@ export class Player {
     if (this.targets.length) this.targets = this.targets.filter(t => t.moveType === 'H' || t.stateOwner === this);
     if (!this.isHelper && (this.ctrl || (this.g.round && this.g.round.roundState() > 2)) && (this.stateNo === 0 || this.stateNo === 11 || this.stateNo === 20 || (this.stateNo === 52 && this.ev('animtime')(this) === 0))) this.autoTurn();
     if (this.isHelper) { if (this.keyctrl) this.feedKeys(this.root.input); else this.cmdSet = new Set(); } else this.updateCommands();
+    if (!this.isHelper) this.airJump();
     if (this.hitPauseTime <= 0) { this.dustGap = (this.dustGap ?? 99) + 1; this.transNow = null; this.angDraw = null; this.drawOff = null; this.screenBound = true; this.moveCam = true; this.pushOn = true; if (this.palfx) { this.palfx.t++; if (this.palfx.time > 0 && --this.palfx.time <= 0) this.palfx = null; } }   // Trans / AngleDraw last one tick
     if (this.moveType === 'H' && this.gh && this.gh.fall) this.gh.fallTime = (this.gh.fallTime || 0) + 1;
     // Ikemen shouldStartGuard(): holding back with an attack within guard distance enters the guard stance (state 120)
