@@ -1,3 +1,4 @@
+import { stunInput, stunTick, drawStun, drawStunBars } from './stun.js';
 import { recordInput, drawInputs } from './training.js';
 import { tickScore, drawScore } from './score.js';
 import { tickTime, drawTime } from './timeattack.js';
@@ -204,7 +205,7 @@ export class Game {
     const cine = this.cine = this.players.find(p => p.life > 0 && p.assert.has('mugenweb.cinematic')) || null;
     const live = (p) => !cine || p === cine || cine.targets.includes(p);
     if (this.teams && this.round && !this.round.done && !cine) this.tagInputs(inputs);
-    this.players.forEach((p, i) => p.setInput(p.minion ? minionInput(this, p) : (inputs[i] || 0) & ~TAGM));
+    this.players.forEach((p, i) => p.setInput(p.minion ? minionInput(this, p) : stunInput(p, (inputs[i] || 0) & ~TAGM)));
     if (this.ghosts.length) this.tickGhosts();
     this.tickEnvColor();   // age screen-wide effects before the controllers run, so a "time = 1" effect is still there when drawn
     if (this.opts && this.opts.mode === 'training') this.trainingTick();
@@ -244,6 +245,7 @@ export class Game {
     if (!cine) { updateProjectiles(this, projectileOnHit(this), projectileCanHit(this)); this.pushApart(); }
     this.cineStep(cine);
     if (!R || R.canHit()) resolveHits(this);
+    stunTick(this);
     for (const p of this.chars()) {
       const b = p.boundTo;
       if (b) { if (b.t < 0 || b.t-- > 0) { p.pos[0] = b.who.pos[0] + b.x * b.who.facing; p.pos[1] = b.who.pos[1] + b.y; if (b.face) p.facing = b.who.facing * b.face; } else p.boundTo = null; }
@@ -530,6 +532,7 @@ export class Game {
       if (debug && f) { ctx.save(); ctx.translate(pr.pos[0], pr.pos[1]); ctx.scale(pr.facing, 1); ctx.lineWidth = 0.5; ctx.strokeStyle = '#f44'; for (const [x1, y1, x2, y2] of f.clsn1) ctx.strokeRect(x1, y1, x2 - x1, y2 - y1); ctx.restore(); }
     }
     drawCaptureSmoke(this, ctx);
+    drawStun(this, ctx);
     drawMinionBars(this, ctx);
     drawStones(this, ctx);
     drawDamage(this, ctx); drawTime(this, ctx); drawScore(this, ctx); drawInputs(this, ctx);
@@ -553,7 +556,7 @@ export class Game {
     ctx.imageSmoothingEnabled = false;
     // HUD
     const [a, b] = this.players;
-    const bar = (p, x, w, rev) => { const lm = p.consts('data.life')[0]; ctx.fillStyle = '#300'; ctx.fillRect(x, 10, w, 8); ctx.fillStyle = '#e8c020'; const ww = w * Math.max(0, p.life) / lm; ctx.fillRect(rev ? x + w - ww : x, 10, ww, 8); ctx.fillStyle = '#fff'; ctx.font = '7px sans-serif'; ctx.fillText(p.c.name, rev ? x + w - 60 : x, 26); };
+    const bar = (p, x, w, rev) => { const lm = p.consts('data.life')[0]; ctx.fillStyle = '#300'; ctx.fillRect(x, 10, w, 8); ctx.fillStyle = '#e8c020'; const ww = w * Math.max(0, p.life) / lm; ctx.fillRect(rev ? x + w - ww : x, 10, ww, 8); ctx.fillStyle = '#fff'; ctx.font = '7px sans-serif'; ctx.fillText(p.c.name, rev ? x + w - 60 : x, 26); drawStunBars(this, ctx, p, x, x + w, 19.5, rev); };
     const pw = (p, x) => { const mx = p.consts('data.power')[0]; ctx.fillStyle = '#123'; ctx.fillRect(x, 30, 80, 4); ctx.fillStyle = p.power >= 1000 ? '#6df' : '#36a'; ctx.fillRect(x, 30, 80 * Math.min(1, p.power / mx), 4); };
     const LB = this.lifebar && this.round;
     const bare = this.opts && this.opts.demo && !this.opts.demo.bars;

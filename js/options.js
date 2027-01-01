@@ -29,6 +29,7 @@ export class OptionsScreen {
     r.push(num('P1 ROUNDS TO WIN', () => D.rounds[0], v => { D.rounds[0] = v; }, 1, 5, 1), num('P2 ROUNDS TO WIN', () => D.rounds[1], v => { D.rounds[1] = v; }, 1, 5, 1));
     r.push(list('MAX DRAW GAMES', () => D.draws, v => { D.draws = v; }, [[-1, 'INFINITE'], [0, '0'], [1, '1'], [2, '2'], [3, '3'], [5, '5']]));
     r.push(num('GAME SPEED', () => D.speed, v => { D.speed = v; }, -9, 9, 1, v => (v > 0 ? '+' : '') + v + '  (' + (60 + 5 * v) + ' FPS)'));
+    r.push(bool('DIZZY', () => D.dizzy, v => { D.dizzy = v; }), bool('GUARD BREAK', () => D.guardBreak, v => { D.guardBreak = v; }), bool('DIZZY / GUARD BARS', () => D.stunBars, v => { D.stunBars = v; }));
     if (m === 'training') r.push(bool('AUTO LIFE RECOVERY', () => D.autoRecover, v => { D.autoRecover = v; }), bool('INFINITE POWER', () => D.infPower, v => { D.infPower = v; }), bool('DAMAGE NUMBERS', () => D.damageNumbers, v => { D.damageNumbers = v; }));
     r.push(num('1 VS TEAM LIFE', () => D.singleVsTeam, v => { D.singleVsTeam = v; }, 50, 300, 10, pct));
     r.push(num('MAX TEAM SIZE (OVER 4 = EXPERIMENTAL)', () => settings.d.teamMax, v => { settings.d.teamMax = v; }, 4, 8, 1));

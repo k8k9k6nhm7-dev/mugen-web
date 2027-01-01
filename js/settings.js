@@ -18,7 +18,7 @@ export const DUMMIES = [['stand', 'STANDS'], ['block', 'BLOCKS (STAND)'], ['cblo
 
 const base = () => ({
   level: 4, life: [100, 100], time: 99, rounds: [2, 2], draws: 1, speed: 0,
-  singleVsTeam: 100, lifeShare: false, simulLoseOnKO: true, tagLoseOnKO: false, turnsBase: 0, turnsBonus: 27.5,
+  singleVsTeam: 100, lifeShare: false, simulLoseOnKO: true, tagLoseOnKO: false, turnsBase: 0, turnsBonus: 27.5, dizzy: false, guardBreak: false, stunBars: true,
 });
 export const DEFAULTS = () => ({
   vs: { ...base(), opponent: 'human' },

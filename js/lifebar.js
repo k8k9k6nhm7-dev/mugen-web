@@ -1,3 +1,4 @@
+import { drawStunBars } from './stun.js';
 // MUGEN fight.def lifebar: sprites, animations, bitmap fonts and the [Lifebar]/[Powerbar]/[Face]/[Name]/[Time]/
 // [Round]/[WinIcon]/[Combo] sections. Draw order and bar-fill maths follow Ikemen GO's fightscreen.go.
 import { parseIni, iniGet } from './ini.js';
@@ -300,6 +301,11 @@ export class Lifebar {
           const midClip = desc ? [mid[0], top[0]] : [top[1], mid[1]];
           if (lb.mid && lb.mid.layer === layer) this.drawElem(ctx, lb.mid, lb.pos[0], lb.pos[1], midClip);
           if (lb.front && lb.front.layer === layer) this.drawElem(ctx, lb.front, lb.pos[0], lb.pos[1], top);
+          if (layer === 2 && p.stun) {   // dizzy / guard meters just under this life bar
+            const fr = lb.front, sp = fr && fr.spr && this.sff.sprites.get(fr.spr[0] + ',' + fr.spr[1]), full = this.fillRect(lb.pos[0], lb.range, 1);
+            const y = lb.pos[1] + (fr ? fr.off[1] : 0) + (sp && sp.h ? (sp.h - sp.oy) * fr.sc[1] : 10) + 1;
+            drawStunBars(g, ctx, p, full[0], full[1], y, desc);
+          }
         }
         if (!g.teams || p.slot === 0) {
           const pb = this.power[p.side] || this.power[idx], mx = p.consts('data.power')[0] || 3000, lvMax = Math.floor(mx / 1000);

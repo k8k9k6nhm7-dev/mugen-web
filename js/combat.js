@@ -1,3 +1,4 @@
+import { stunHit } from './stun.js';
 import { scoreHit } from './score.js';
 import { dampen } from './stones.js';
 import { bossArmor, bossLeech } from './boss.js';
@@ -197,6 +198,7 @@ export function applyHit(game, a, d, h, src, proj) {
     xvel: 0, yvel: 0, id: h.id, hitid: h.id, chainid: h.chainid, fallRecover: h.fallRecover, fallRecoverTime: h.fallRecoverTime, fallDamage: h.fallDamage, fallKill: h.fallKill, isbound: 0, yaccel: d.consts('movement.yaccel')[0], ctrltime: 0, hitcount: 1,
   };
   gh.downRecoverTime = d.consts('data.liedown.time')[0] || 0;
+  stunHit(game, d, h, atkMul * defMul, guarded);
   spawnSpark(game, a, d, h, src, proj, guarded);
   const snd = guarded ? h.guardSound : h.hitSound;
   if (snd && snd.g >= 0 && snd.n >= 0) { const o = { channel: guarded ? h.guardSndCh : h.hitSndCh, fight: snd.fight }; if (snd.fight) game.playSound(a, null, snd.g, snd.n, o); else game.playSound(a, a.c.snd, snd.g, snd.n, o); }
