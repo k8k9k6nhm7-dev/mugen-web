@@ -1026,3 +1026,80 @@ type = ChangeState
 trigger1 = Vel Y > 0 && Pos Y >= 0
 value = 52
 ctrl = 1
+
+;---------------------------------------------------------------
+; Dizzy (js/stun.js sends a fighter here and lets it go)
+[Statedef 6565300]
+type = S
+movetype = I
+physics = S
+velset = 0,0
+ctrl = 0
+
+[State 6565300, anim]
+type = ChangeAnim
+trigger1 = Time = 0
+value = ifelse(SelfAnimExist(5300), 5300, 5000)
+
+;---------------------------------------------------------------
+; Guard break: knocked open, then shakes it off (Ikemen guardbreak.zss timing)
+[Statedef 6565400]
+type = U
+movetype = I
+physics = N
+velset = 0,0
+ctrl = 0
+
+[State 6565400, anim]
+type = ChangeAnim
+trigger1 = Time = 0
+value = ifelse(StateType = C, 5022, 5002)
+
+[State 6565400, fall]
+type = VelAdd
+trigger1 = Pos Y < 0
+y = 1
+
+[State 6565400, done]
+type = SelfState
+trigger1 = Time >= 20 && Pos Y >= -Vel Y
+value = 6565401
+
+[Statedef 6565401]
+type = U
+movetype = I
+physics = N
+velset = 0,0
+ctrl = 0
+
+[State 6565401, floor]
+type = PosSet
+trigger1 = Time = 0
+y = 0
+
+[State 6565401, on feet]
+type = StateTypeSet
+trigger1 = Time = 0 && StateType = A
+statetype = S
+
+[State 6565401, shake]
+type = Offset
+trigger1 = Time < 45
+x = ifelse(Time % 4 < 2, 1, -1)
+
+[State 6565401, recover]
+type = ChangeAnim
+trigger1 = Time = 45
+value = ifelse(StateType = C, 5027, 5007)
+
+[State 6565401, crouching]
+type = SelfState
+trigger1 = Time >= 60 && StateType = C
+value = 11
+ctrl = 1
+
+[State 6565401, standing]
+type = SelfState
+trigger1 = Time >= 60
+value = 0
+ctrl = 1
