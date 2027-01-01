@@ -67,12 +67,23 @@ function burst(g, p) {
   }
 }
 
+// slow healing once left alone for two seconds (mugenweb.regen = per cent of full health each second)
+function regen(g, p) {
+  const rate = (p.c.consts['data.mugenweb.regen'] || [])[0]; if (!rate) return;
+  if (p.life < p.seenLife) p.lastHurt = g.tickCount;   // any loss counts, not only a direct hit
+  if (g.round && g.round.roundState() === 2 && p.life > 0 && g.tickCount % 20 === 0 && p.healAt !== g.tickCount && g.tickCount - (p.lastHurt || 0) > 120) {
+    p.healAt = g.tickCount; p.life = Math.min(max(p), p.life + Math.ceil(max(p) * rate / 300)); p.redLife = Math.max(p.redLife ?? 0, p.life);
+  }
+  p.seenLife = p.life;
+}
+
 // run after anything that can take life away, and before the round looks for a knockout
 export function tickPhases(g) {
   const R = g.round;
   for (const p of g.players) {
     if (!phased(p)) continue;
     if (!p.phase) enterPhase(g, p, 1);
+    regen(g, p);
     if (!R || R.roundState() !== 2 || p.phase >= 3) continue;
     const mx = max(p);
     if (p.life <= 0 && p.phase === 2) {
@@ -91,6 +102,24 @@ function shift(g, p, col) {
   burst(g, p); p.armorInv = SHIFT; p.phaseFx = { at: g.tickCount, col };
   p.palfx = { t: 0, time: 45, add: col, mul: [256, 256, 256], sinadd: [0, 0, 0], sinaddP: 0, sinmul: [0, 0, 0], sinmulP: 0, sincolor: 0, sincolorP: 0, sinhue: 0, sinhueP: 0, sinscroll: 0, sinscrollP: 0, scroll: 0, color: 1, invertall: 0, invb: 0, hue: 0 };
   g.shake = { t: 30, time: 30, freq: 60, ampl: 6, phase: 0 };
+}
+
+// whether this sprite of a phase-2 boss is drawn as black magic
+export function isDark(owner, sp) {
+  const r = owner.root || owner; if (r.phase !== 2 || !sp) return false;
+  const l = r.c.consts['data.mugenweb.darkfx'];
+  return !!l && (r.c.darkSet ||= new Set(l)).has(sp.group);
+}
+export function isCore(owner, sp) { const r = owner.root || owner; return r.phase === 2 && (r.c.consts['data.mugenweb.darkcore'] || []).includes(sp.group); }
+// black at the energy's brightest, a violet edge where it was faint. A glow sprite gets its outline from its own brightness.
+export function darken(id, glow) {
+  const d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const l = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11, k = Math.max(0, Math.min(1, (200 - l) / 120));
+    d[i] = 78 * k; d[i + 1] = 30 * k; d[i + 2] = 112 * k;
+    if (glow) d[i + 3] = Math.min(d[i + 3], l * 2);
+  }
+  return id;
 }
 
 // the shockwave: two rings racing outward and a column of light

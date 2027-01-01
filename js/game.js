@@ -2,7 +2,7 @@ import { stunInput, stunTick, drawStun, drawStunBars } from './stun.js';
 import { recordInput, drawInputs } from './training.js';
 import { tickScore, drawScore } from './score.js';
 import { tickTime, drawTime } from './timeattack.js';
-import { BOSS_BUFF, tickBoss, tickPhases, drawPhases } from './boss.js';
+import { BOSS_BUFF, tickBoss, tickPhases, drawPhases, isDark, darken, isCore } from './boss.js';
 import { tickDust, drawDust, drawCaptives, drawCaptureSmoke, isCaptured } from './dust.js';
 import { drawStones } from './stones.js';
 import { trackDamage, drawDamage } from './dmgnum.js';
@@ -396,7 +396,11 @@ export class Game {
       const mainPal = !sp || (!sff.palKeys || !sff.palKeys.length || sp.palIdx === undefined ? usesMainPal(p.c, sp) : (sff.palKeys[sp.palIdx] || '1,').startsWith('1,'));
       if (!mainPal) return null;
       const f = p.c.palFiles[p.palSel];
-      if (f) return (p._act ||= {})[p.palSel] ||= parseAct(f);
+      if (f) {
+        const pal = (p._act ||= {})[p.palSel] ||= parseAct(f);
+        // a phase-2 boss: the white heart of the energy painted into these body sprites goes black (index 32, his eye elsewhere)
+        return sp && isCore(p, sp) ? (p._core ||= {})[p.palSel] ||= pal.map((c, i) => (i === 32 ? 0xff080004 : c)) : pal;
+      }
       const m = sff.palMap && sff.palMap.get('1,' + p.palSel);
       if (m) return m;
     }
@@ -413,6 +417,13 @@ export class Game {
       im = document.createElement('canvas'); im.width = id.width; im.height = id.height;
       im.getContext('2d').putImageData(id, 0, 0); this.imgCache.set(k, im);
     }
+    return im;
+  }
+  // a phase-2 boss's energy, recoloured black
+  darkImage(owner, sp, glow) {
+    const k = 'dark:' + owner.c.name + ':' + sp.group + ',' + sp.number + (glow ? '+' : '');
+    let im = this.imgCache.get(k);
+    if (!im) { const id = darken(spriteToImageData(sp, null), glow); im = document.createElement('canvas'); im.width = id.width; im.height = id.height; im.getContext('2d').putImageData(id, 0, 0); this.imgCache.set(k, im); }
     return im;
   }
   // the sprite's shape filled with one colour (the disintegration finisher's flash and char)
@@ -470,13 +481,16 @@ export class Game {
       ctx.save(); const L = owner.c.ls || 1; ctx.translate(sx + (jit || 0), sy);
       if (fx && fx.rot) ctx.rotate(-fx.rot.a * facing * Math.PI / 180);   // AngleDraw: positive = counter-clockwise for a right-facing sprite
       ctx.scale(facing * fl * sc[0] * L * (fx && fx.ang ? fx.ang.sx : 1), fv * sc[1] * L * (fx && fx.ang ? fx.ang.sy : 1));
-      const tr = fx && fx.tr ? fx.tr : (f._tr ||= parseTrans(f.trans));
+      const dark = isDark(palOwner, sp);
+      let tr = fx && fx.tr ? fx.tr : (f._tr ||= parseTrans(f.trans));
+      const glow = dark && !!tr && tr.op === 'lighter';
+      if (glow) tr = { op: 'source-over', alpha: tr.alpha };   // black can't be added to a picture, so it is laid over it
       if (tr) {
         let op = tr.op;   // InvertBlend 1/2: an inverted palette also flips an additive blend into a subtractive one and back
         if (fx && fx.pfx && fx.pfx.some(q => q.inv && q.invb >= 1)) op = op === 'lighter' ? 'difference' : op === 'difference' ? 'lighter' : op;
         ctx.globalCompositeOperation = op; ctx.globalAlpha = tr.alpha;
       }
-      ctx.drawImage(fx && fx.tint ? this.silhouette(palOwner, sp, fx.tint) : this.sprImage(palOwner, sp, fx && fx.pfx), -sp.ox + f.x, -sp.oy + f.y); ctx.restore();
+      ctx.drawImage(dark ? this.darkImage(palOwner, sp, glow) : fx && fx.tint ? this.silhouette(palOwner, sp, fx.tint) : this.sprImage(palOwner, sp, fx && fx.pfx), -sp.ox + f.x, -sp.oy + f.y); ctx.restore();
       return f;
     };
     // stage shadow: the sprite flattened and mirrored on the ground, tinted with the stage's shadow colour
