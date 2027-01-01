@@ -32,6 +32,7 @@ export class Round {
   }
   start() {
     const g = this.g;
+    this.starts = (this.starts || 0) + 1;
     dismissAll(g); g.puffs = [];
     this.done = false;
     this.intro = this.cfg.startWait + this.cfg.ctrlTime + 1;

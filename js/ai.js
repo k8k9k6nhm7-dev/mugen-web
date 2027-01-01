@@ -88,7 +88,7 @@ function play(a, st, toward, away) {
   const raw = s => s.m | (s.fb === 'F' ? toward : s.fb === 'B' ? away : 0) | s.btn;
   a.q = st.map(s => [raw(s), s.t]);
 }
-function nearestSpecial(mv, dist) { return mv.specials.length ? mv.specials[Math.floor(Math.random() * mv.specials.length)] : null; }
+function nearestSpecial(mv, dist, rnd) { return mv.specials.length ? mv.specials[Math.floor(rnd() * mv.specials.length)] : null; }
 
 // Ikemen AiInput.update: every CPU player gets random direction and button presses, on top of whatever its own AI code does.
 // Holding "back" this way is how a CPU character manages to start and keep a guard.
@@ -110,7 +110,7 @@ export const cpuInput = (g, p, level) => (brainWanted(g, p, level) ? brainInput(
 export function brainInput(g, p, level) {
   const e = g.enemyOf(p); if (!e) return 0;
   const a = p._ai || (p._ai = { t: 0, act: 'idle', q: [], jump: false, crouch: false });
-  const mv = buildMoves(p.c), rnd = Math.random;
+  const mv = buildMoves(p.c), rnd = () => g.rand(1000000) / 1000000;   // the game's own seed, so a replay can follow it
   const dx = e.pos[0] - p.pos[0], dist = Math.abs(dx), toward = dx > 0 ? R : L, away = dx > 0 ? L : R;
   const lv = Math.max(1, Math.min(AI_LEVELS, level));
   if (g.round && g.round.roundState && g.round.roundState() !== 2) { a.q.length = 0; return 0; }
@@ -133,7 +133,7 @@ export function brainInput(g, p, level) {
   if (dist > 90) {
     // far away: dash in if the character can, throw a special sometimes, otherwise walk
     if (mv.dash && rnd() < 0.15 + lv * 0.08) { play(a, steps(mv.dash.seq), toward, away); a.q.push([toward, 14]); a.act = 'run'; a.t = 12; return 0; }
-    const sp = nearestSpecial(mv, dist);
+    const sp = nearestSpecial(mv, dist, rnd);
     if (sp && rnd() < 0.04 * lv) { play(a, steps(sp.seq), toward, away); a.act = 'idle'; a.t = 8; return 0; }
     a.act = 'approach'; a.jump = rnd() < 0.06; if (a.jump) a.t = 5 + Math.floor(rnd() * 10);
     return toward;
@@ -141,7 +141,7 @@ export function brainInput(g, p, level) {
   if (dist > 55 && mv.dash && rnd() < 0.1 + lv * 0.03) { play(a, steps(mv.dash.seq), toward, away); a.q.push([toward, 8]); a.act = 'run'; a.t = 8; return 0; }
   const r = rnd();
   if (r < aggr) {
-    const sp = nearestSpecial(mv, dist);
+    const sp = nearestSpecial(mv, dist, rnd);
     if (sp && rnd() < 0.12 + lv * 0.03) { play(a, steps(sp.seq), toward, away); a.act = 'idle'; a.t = 8; return 0; }
     const pool = mv.normals.length ? mv.normals : [16, 32, 128, 256];
     const b = pool[Math.floor(rnd() * pool.length)]; a.act = 'idle'; a.t = 5;

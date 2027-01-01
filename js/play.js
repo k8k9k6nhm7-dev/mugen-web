@@ -1,3 +1,4 @@
+import * as RP from './replay.js';
 import * as TR from './training.js';
 import { scoreTotal } from './score.js';
 import { Game, makeInput } from './game.js';
@@ -199,6 +200,7 @@ function frame(now) {
   syncStageMusic();
   if (loading) { acc = 0; if (fe && fe.bgm && !fe.bgm.paused) fe.bgm.pause(); drawLoading(); requestAnimationFrame(frame); return; }
   if (fe && fe.active) {
+    playback = null; if (game.opts && game.opts.replay) game.opts = null;
     touch.update({ fe: true, ready: game.players.length >= 2, watch: false, paused: false, ch: null });
     while (acc >= 1000 / 60) { fe.tick(); acc -= 1000 / 60; }
     fe.draw(game.ctx || cv.getContext('2d'), cv.width, cv.height);
@@ -223,6 +225,15 @@ function frame(now) {
   while (acc >= 1000 / 60) {
     if ((paused && !stepOnce) || touch.isSheetOpen()) { acc = 0; break; }
     stepOnce = false;
+    if (playback) {   // a replay feeds the recorded buttons; nobody's controls reach the fight
+      const ins = playback.next(game);
+      if (!ins) { const off = playback.off, cut = playback.i < playback.rec.len; playback = null;
+        if (cut) { game.opts = null; break; }   // restarted from outside: carry on as an ordinary fight
+        paused = true; setTimeout(() => { if (game.opts && game.opts.replay && fe && !fe.active) { paused = false; fe.open(); fe.goReplays(); if (off) fe.rp.note = 'THE GAME HAS CHANGED SINCE THIS REPLAY: IT PLAYED DIFFERENTLY'; } }, 1500); break; }
+      game.tick(ins); playback.done(game); acc -= 1000 / 60 / game.speed();
+      continue;
+    }
+    if (game.opts && game.opts.replay) break;
     let m2 = 0;
     if (watch) m = p1 ? cpuInput(game, p1, lvl) : 0;
     if (p2 && (cpu || watch)) m2 = cpuInput(game, p2, lvl2);
@@ -240,7 +251,9 @@ function frame(now) {
     const held = (input.mask(0, false) | input.mask(0, true) | input.mask(1, true) | (ins[0] && !watch ? ins[0] : 0)) & 0x3f0;
     if (held & ~skipHeld) game.skipPress = true;
     skipHeld = held;
+    if (recording) RP.record(game, recording, ins);
     game.tick(ins); acc -= 1000 / 60 / game.speed();
+    if (recording) RP.recorded(game, recording);
     if (game.opts && game.opts.demo && --game.opts.demo.left <= 0) { endDemo(); break; }
   }
   game.render($('dbg').checked); game.drawCover();
@@ -373,17 +386,46 @@ async function addMotif(files) {
     if (game.opts && mode.survival) Object.assign(game.opts, { survival: true, rounds: [1, 1], draws: 0, carry: fe.arc && fe.arc.carry });
     if (game.opts) $('ailv').value = String(game.opts.level);
     if (stg && stg !== currentStage) { try { await game.setStage(stg.files, stg.defKey); currentStage = stg; } catch (x) { console.error(x); } }
+    playback = null; recording = null;
+    const replayable = !mode.demo && game.opts && game.opts.mode !== 'training' && sel, seed = (Math.random() * 0x7fffffff) | 0;
+    if (replayable) RP.prepare(game, seed);
     if (sel && sel.some(sd => sd.picks.length > 1)) startTeams(sel); else { game.players = []; place(c1, 0, pal1); place(c2, 1, pal2); }
+    if (replayable) {
+      recording = RP.begin(game, { seed, stage: currentStage ? currentStage.name : null, lifebar: !!game.lifebar,
+        sel: sel.map(sd => ({ mode: sd.mode, picks: sd.picks.map(pk => ({ name: pk.entry.name, pal: pk.pal })) })) });
+      fe.rp.last = recording;
+    }
     paused = false; pauseMenu.open = false; game.inputLog = []; if (game.bgm) game.bgm.currentTime = 0;
     $('ai').value = mode.watch ? 'watch' : mode.cpu ? 'cpu' : mode.both ? (touch.enabled() && touch.touchOnly || (game.opts && game.opts.opponent === 'cpu') ? 'cpu' : 'human') : game.opts && game.opts.mode === 'training' ? TR.p2Mode() : 'stand';   // a phone has no second keyboard
     $('log').textContent = mode.title + ': ' + (sel ? sel.map(sd => sd.picks.map(pk => pk.entry.name).join(' + ')).join(' vs ') : c1.name + ' vs ' + c2.name);
   });
   fe.getStages = () => stageList;
+  fe.onReplay = playReplay;
   window.frontend = fe;
   game.audio.unlock(); fe.open(); $('menu').hidden = false;
   $('log').textContent = 'Loaded screenpack: ' + m.name + ' (' + m.W + 'x' + m.H + ', ' + best.k.split('/').pop() + ')';
 }
 window.mugenMotif = addMotif;
+
+// ---- replays
+let recording = null, playback = null;
+async function playReplay(rec) {
+  const back = msg => { $('log').textContent = msg; const screen = fe.rp.last; fe.open(); fe.goReplays(); fe.rp.note = msg.toUpperCase(); fe.rp.last = screen; };
+  const missing = rec.sel.flatMap(sd => sd.picks).filter(pk => !roster.find(e => e.name === pk.name)).map(pk => pk.name);
+  const stage = rec.stage ? stageList.find(s => s.name === rec.stage) : null;
+  if (missing.length) return back('Load ' + missing.join(', ') + ' first');
+  if (rec.stage && !stage) return back('Load the stage ' + rec.stage + ' first');
+  if (rec.lifebar !== !!game.lifebar) return back(rec.lifebar ? 'Load the lifebar first' : 'This replay was made without a lifebar');
+  if (stage && stage !== currentStage) { try { await game.setStage(stage.files, stage.defKey); currentStage = stage; } catch (x) { console.error(x); return back('That stage would not load'); } }
+  else if (!stage && currentStage) { currentStage = null; game.clearStage(); }
+  const sel = rec.sel.map(sd => ({ mode: sd.mode, picks: sd.picks.map(pk => ({ entry: roster.find(e => e.name === pk.name), pal: pk.pal })) }));
+  game.opts = { ...JSON.parse(JSON.stringify(rec.opts)), replay: true };
+  recording = null; RP.prepare(game, rec.seed);
+  if (sel.some(sd => sd.picks.length > 1)) startTeams(sel); else { game.players = []; place(sel[0].picks[0].entry.ch, 0, sel[0].picks[0].pal); place(sel[1].picks[0].entry.ch, 1, sel[1].picks[0].pal); }
+  playback = new RP.Playback(game, rec);
+  paused = false; pauseMenu.open = false; if (game.bgm) game.bgm.currentTime = 0;
+  $('log').textContent = 'Replay: ' + RP.label(rec);
+}
 const motifErr = x => { $('log').textContent = 'Error: ' + x.message; console.error(x); };
 $('mpbtn').onclick = e => (e.shiftKey || e.altKey ? $('mpdir') : $('mpzip')).click();
 $('mpzip').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await loadUI(async () => addMotif(await readZip(await f.arrayBuffer()))); };
@@ -500,6 +542,7 @@ cv.addEventListener('pointerdown', e => {
 game.onMatchEnd = R => {
   setTimeout(() => { if (R.done) game.audio.stopFighters(); }, 3000);
   const w = R.wins, mw = R.matchWinner();
+  if (game.opts && game.opts.replay) return;
   const res = mw < 0 ? 'Match drawn' : game.sideName(mw) + (game.teams && game.teams[mw].n > 1 ? "'s team" : '') + ' wins the match';
   $('log').textContent = res + ' (' + w[0] + '-' + w[1] + ').' + (fe ? '' : ' Press Restart match to play again.');
   if (game.opts && game.opts.demo) { const o = game.opts; setTimeout(() => { if (game.opts === o && R.done) endDemo(); }, 2000); return; }
@@ -527,7 +570,7 @@ const LVWORD = ['', 'ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGH
 function setAiLevel(d) { const n = Math.max(1, Math.min(8, (parseInt($('ailv').value, 10) || 4) + d)); $('ailv').value = String(n); $('log').textContent = 'AI level ' + n; return n; }
 const aiOn = () => ['watch', 'cpu'].includes($('ai').value);
 const inTraining = () => !!(game.opts && game.opts.mode === 'training');
-const pauseItems = () => pauseMenu.sub ? TR.ROWS.map(r => r[1]).concat('BACK')
+const pauseItems = () => game.opts && game.opts.replay ? ['CONTINUE', 'FULLSCREEN'].concat(fe ? ['EXIT TO MENU'] : []) : pauseMenu.sub ? TR.ROWS.map(r => r[1]).concat('BACK')
   : ['CONTINUE', 'MOVE LIST'].concat(inTraining() ? ['TRAINING MENU'] : [], 'RESET MATCH', 'FULLSCREEN', aiOn() && !inTraining() ? ['AI LEVEL ' + LVWORD[parseInt($('ailv').value, 10) || 4]] : [], fe ? ['EXIT TO MENU'] : []);
 function trainingChange(i, step) {
   const row = TR.ROWS[i]; if (!row) return;

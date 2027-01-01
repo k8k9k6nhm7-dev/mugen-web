@@ -1,3 +1,4 @@
+import { ReplayScreen } from './replayscreen.js';
 // Title menu and character select driven by a loaded motif. Cursor movement, cell layout and drawing order follow
 // Ikemen GO (external/script/start.lua: f_cellMovement, f_drawCursor, f_updateDrawList, f_selectScreen).
 import { spriteToImageData, parseAct } from './sff.js';
@@ -21,6 +22,7 @@ const MODES = [
   { key: 'training', label: 'TRAINING', title: 'TRAINING', both: false },
   { key: 'watch', label: 'WATCH', title: 'WATCH MODE', both: false, watch: true },
   { key: 'hiscore', label: 'HIGH SCORES', title: 'HIGH SCORES', scores: true },
+  { key: 'replays', label: 'REPLAYS', title: 'REPLAYS', replays: true },
   { key: 'options', label: 'OPTIONS', title: 'OPTIONS', options: true },
 ];
 // Palettes ("colours") a character offers: 1 plus every palN present (act file or SFF v2 palette 1,N)
@@ -60,7 +62,7 @@ export class FrontEnd {
       move: nums(T.get('cursor.move.snd')), done: nums(T.get('cursor.done.snd')), cancel: nums(T.get('cancel.snd')),
     };
     this.items = MODES.map(m => ({ ...m, label: (T.get('menu.itemname.' + m.key) || m.label).replace(/^"|"$/g, '') }));
-    this.sel = 0; this.opt = new OptionsScreen(this); this.hi = new HiscoreScreen(this);
+    this.sel = 0; this.opt = new OptionsScreen(this); this.hi = new HiscoreScreen(this); this.rp = new ReplayScreen(this);
     const n = (k, d) => { const v = nums(S.get(k)); return v.length ? v : d; };
     // [Demo Mode] (Ikemen main.f_demo): the title screen left alone plays a computer fight; times are in ticks
     const D = motif.sec('Demo Mode'), nd = (k, d) => { const v = parseInt(D.get(k) ?? '', 10); return Number.isFinite(v) ? v : d; };
@@ -485,7 +487,7 @@ export class FrontEnd {
     if (this.fadeDir) { this.fade += this.fadeDir / this.fadeLen; if (this.fadeDir < 0 && this.fade <= 0) { this.fade = 0; this.fadeDir = 0; } if (this.fadeDir > 0 && this.fade >= 1) { this.fade = 1; this.fadeDir = 0; const nx = this.next; this.next = null; if (nx) nx(); } }
     this.m.tickRunners();
     if (this.state === 'options') { this.m.tickBG(this.m.titleBG); this.opt.tick(); if (this.esc) { this.esc = false; this.back(); } }
-    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else if (this.state === 'warning') this.tickWarning(); else if (this.state === 'story') this.tickStory(); else if (this.state === 'scores') this.tickScores(); else if (this.state === 'continue' || this.state === 'gameover' || this.state === 'ending') this.tickEnd(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
+    else if (this.state === 'title') { this.m.tickBG(this.m.titleBG); this.tickTitle(); } else if (this.state === 'versus') this.tickVersus(); else if (this.state === 'victory') this.tickVictory(); else if (this.state === 'warning') this.tickWarning(); else if (this.state === 'story') this.tickStory(); else if (this.state === 'scores') this.tickScores(); else if (this.state === 'replays') this.tickReplays(); else if (this.state === 'continue' || this.state === 'gameover' || this.state === 'ending') this.tickEnd(); else { this.m.tickBG(this.m.selectBG); this.tickSelect(); }
   }
   tickTitle() {
     const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true));
@@ -518,8 +520,15 @@ export class FrontEnd {
     else this.goTitle();
   }
   move(d) { this.sel = (this.sel + d + this.items.length) % this.items.length; this.snd(this.menu.move); }
-  pick(i) { this.sel = i; this.snd(this.menu.done); this.startFade(1, this.fadeLen, () => (this.items[i].options ? this.goOptions() : this.items[i].scores ? this.goScores() : this.goSelect(this.items[i]))); }
+  pick(i) { this.sel = i; this.snd(this.menu.done); this.startFade(1, this.fadeLen, () => (this.items[i].options ? this.goOptions() : this.items[i].scores ? this.goScores() : this.items[i].replays ? this.goReplays() : this.goSelect(this.items[i]))); }
   goScores() { this.sync(); this.state = 'scores'; this.t = 0; this.esc = false; this.tapSkip = false; this.m.resetBG(this.m.victoryBG); this.hi.browse(() => this.goTitle()); this.startFade(-1, this.fadeLen); }
+  goReplays() { this.sync(); this.state = 'replays'; this.t = 0; this.esc = false; this.tapSkip = false; this.m.resetBG(this.m.victoryBG); this.rp.enter(() => this.goTitle()); this.startFade(-1, this.fadeLen); }
+  replay(rec) { this.startFade(1, this.fadeLen, () => { this.close(); this.onReplay(rec); }); }
+  tickReplays() {
+    this.m.tickBG(this.m.victoryBG);
+    const e = this.edge(2, this.input.mask(0, true) | this.input.mask(1, true)), esc = this.esc; this.esc = false;
+    if (!this.fade) this.rp.tick(e, esc);
+  }
   // the run's numbers, as the high-score table wants them
   runOf(cleared) {
     const a = this.arc;
@@ -655,6 +664,7 @@ export class FrontEnd {
     if (['story', 'versus', 'warning', 'victory', 'continue', 'gameover', 'ending'].includes(this.state)) { this.tapSkip = true; return; }
     if (this.state === 'options') { this.opt.tap(x, y); return; }
     if (this.state === 'scores') { this.hi.tap(x * 640 / this.m.W, y * 640 / this.m.W); return; }
+    if (this.state === 'replays') { if (!this.fade) this.rp.tap(x * 640 / this.m.W, y * 640 / this.m.W); return; }
     if (this.state === 'title') {
       const mn = this.menu;
       const n = this.items.length, shown = mn.visible > 0 ? Math.min(mn.visible, n) : n;
@@ -685,7 +695,7 @@ export class FrontEnd {
   draw(ctx, w, h) {
     const m = this.m; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.scale(w / m.W, h / m.H); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     const clr = this.state === 'title' ? m.titleClear : this.state === 'versus' ? m.versusClear : this.state === 'select' ? m.selectClear : m.victoryClear; ctx.fillStyle = `rgb(${clr[0] | 0},${clr[1] | 0},${clr[2] | 0})`; ctx.fillRect(0, 0, m.W, m.H);
-    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else if (this.state === 'select') this.drawSelect(ctx); else if (this.state === 'warning') this.drawWarning(ctx); else if (this.state === 'story') this.drawStory(ctx); else if (this.state === 'scores') this.hi.draw(ctx); else this.drawEnd(ctx);
+    if (this.state === 'options') this.opt.draw(ctx); else if (this.state === 'title') this.drawTitle(ctx); else if (this.state === 'versus') this.drawVersus(ctx); else if (this.state === 'victory') this.drawVictory(ctx); else if (this.state === 'select') this.drawSelect(ctx); else if (this.state === 'warning') this.drawWarning(ctx); else if (this.state === 'story') this.drawStory(ctx); else if (this.state === 'scores') this.hi.draw(ctx); else if (this.state === 'replays') this.rp.draw(ctx); else this.drawEnd(ctx);
     if (this.fade > 0) { ctx.fillStyle = `rgba(0,0,0,${Math.min(1, this.fade)})`; ctx.fillRect(0, 0, m.W, m.H); }
     ctx.restore();
   }
