@@ -43,7 +43,7 @@ const phased = p => !p.minion && !!(p.c.consts['data.mugenweb.phases'] || [])[0]
 const SHIFT = 90, BURST = 130;
 
 function enterPhase(g, p, n) {
-  p.phase = n; p.palSel = (p.c.consts['data.mugenweb.phase.pal'] || [])[n - 1] || p.palSel;
+  p.phase = n; p.healLeft = 0; p.seenLife = undefined; p.palSel = (p.c.consts['data.mugenweb.phase.pal'] || [])[n - 1] || p.palSel;
   for (const h of g.helpers) if (h.root === p) h.palSel = p.palSel;
 }
 
@@ -67,12 +67,14 @@ function burst(g, p) {
   }
 }
 
-// slow healing once left alone for two seconds (mugenweb.regen = per cent of full health each second)
+// slow healing once left alone for two seconds. Only damage taken can be won back, and no more than a cap of it at a time
+// (mugenweb.regen = per cent of full health each second, cap per cent; the cap is 15 if left out). A new phase starts clean.
 function regen(g, p) {
-  const rate = (p.c.consts['data.mugenweb.regen'] || [])[0]; if (!rate) return;
-  if (p.life < p.seenLife) p.lastHurt = g.tickCount;   // any loss counts, not only a direct hit
-  if (g.round && g.round.roundState() === 2 && p.life > 0 && g.tickCount % 20 === 0 && p.healAt !== g.tickCount && g.tickCount - (p.lastHurt || 0) > 120) {
-    p.healAt = g.tickCount; p.life = Math.min(max(p), p.life + Math.ceil(max(p) * rate / 300)); p.redLife = Math.max(p.redLife ?? 0, p.life);
+  const [rate, cap = 15] = p.c.consts['data.mugenweb.regen'] || []; if (!rate) return;
+  if (p.life < p.seenLife) { p.lastHurt = g.tickCount; p.healLeft = Math.min(Math.round(max(p) * cap / 100), (p.healLeft || 0) + p.seenLife - p.life); }   // any loss counts, not only a direct hit
+  if (g.round && g.round.roundState() === 2 && p.life > 0 && p.healLeft > 0 && g.tickCount % 20 === 0 && p.healAt !== g.tickCount && g.tickCount - (p.lastHurt || 0) > 120) {
+    p.healAt = g.tickCount;
+    const was = p.life; p.life = Math.min(max(p), p.life + Math.min(p.healLeft, Math.ceil(max(p) * rate / 300))); p.healLeft -= p.life - was; p.redLife = Math.max(p.redLife ?? 0, p.life);
   }
   p.seenLife = p.life;
 }
