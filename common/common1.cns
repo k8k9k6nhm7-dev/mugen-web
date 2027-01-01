@@ -541,6 +541,18 @@ type = HitFallSet
 trigger1 = Time = 0
 value = 1
 
+[State 5050, ground recovery]
+type = ChangeState
+triggerall = Alive && CanRecover && command = "recovery"
+trigger1 = Vel Y > 0 && Pos Y >= Const(movement.air.gethit.groundrecover.ground.threshold)
+value = 5200
+
+[State 5050, air recovery]
+type = ChangeState
+triggerall = Alive && CanRecover && command = "recovery"
+trigger1 = Vel Y > Const(movement.air.gethit.airrecover.threshold)
+value = 5210
+
 [State 5050, land]
 type = ChangeState
 trigger1 = Vel Y > 0 && Pos Y >= 0
@@ -830,3 +842,187 @@ value = 5110
 type = ChangeState
 trigger1 = Time >= 30
 value = 5110
+
+;---------------------------------------------------------------
+; Air jump start (the engine sends a fighter here for a second press of up)
+[Statedef 45]
+type = A
+physics = N
+ctrl = 0
+velset = 0,0
+
+[State 45, anim]
+type = ChangeAnim
+trigger1 = Time = 0
+value = ifelse(SelfAnimExist(44), 44, 41)
+
+[State 45, reset]
+type = VarSet
+trigger1 = Time = 0
+sysvar(1) = 0
+
+[State 45, back]
+type = VarSet
+trigger1 = command = "holdback"
+sysvar(1) = -1
+
+[State 45, fwd]
+type = VarSet
+trigger1 = command = "holdfwd"
+sysvar(1) = 1
+
+[State 45, neutral]
+type = VelSet
+trigger1 = Time = 2 && sysvar(1) = 0
+x = Const(velocity.airjump.neu.x)
+y = Const(velocity.airjump.y)
+
+[State 45, forward]
+type = VelSet
+trigger1 = Time = 2 && sysvar(1) = 1
+x = Const(velocity.airjump.fwd.x)
+y = Const(velocity.airjump.y)
+
+[State 45, backward]
+type = VelSet
+trigger1 = Time = 2 && sysvar(1) = -1
+x = Const(velocity.airjump.back.x)
+y = Const(velocity.airjump.y)
+
+[State 45, go]
+type = ChangeState
+trigger1 = Time = 2
+value = 50
+ctrl = 1
+
+;---------------------------------------------------------------
+; Fall recovery near the ground: keep falling, then flip back to the feet
+[Statedef 5200]
+type = A
+movetype = H
+physics = N
+
+[State 5200, anim]
+type = ChangeAnim
+trigger1 = Anim = 5035 && AnimTime = 0
+value = 5050
+
+[State 5200, gravity]
+type = VelAdd
+trigger1 = Time > 0
+y = GetHitVar(yaccel)
+
+[State 5200, touch]
+type = SelfState
+trigger1 = Vel Y > 0 && Pos Y >= Const(movement.air.gethit.groundrecover.groundlevel)
+value = 5201
+
+[Statedef 5201]
+type = A
+movetype = H
+physics = A
+anim = 5200
+
+[State 5201, turn]
+type = Turn
+trigger1 = Time = 0 && P2Dist X < -5
+
+[State 5201, hop]
+type = VelSet
+trigger1 = Time = 0
+x = Const(velocity.air.gethit.groundrecover.x)
+y = Const(velocity.air.gethit.groundrecover.y)
+
+[State 5201, floor]
+type = PosSet
+trigger1 = Time = 0
+y = 0
+
+[State 5201, flash]
+type = PalFX
+trigger1 = Time = 0
+time = 3
+add = 128,128,128
+
+[State 5201, safe]
+type = NotHitBy
+trigger1 = 1
+value = SCA
+time = 1
+
+;---------------------------------------------------------------
+; Fall recovery high in the air
+[Statedef 5210]
+type = A
+movetype = I
+physics = N
+anim = 5210
+ctrl = 0
+
+[State 5210, flash]
+type = PalFX
+trigger1 = Time = 0
+time = 3
+add = 128,128,128
+
+[State 5210, turn]
+type = Turn
+trigger1 = Time = 0 && P2Dist X < -20
+
+[State 5210, safe]
+type = NotHitBy
+trigger1 = Time = 0
+value = SCA
+time = 15
+
+[State 5210, hang]
+type = PosFreeze
+trigger1 = Time < 4
+
+[State 5210, slow]
+type = VelMul
+trigger1 = Time = 4
+x = Const(velocity.air.gethit.airrecover.mul.x)
+y = Const(velocity.air.gethit.airrecover.mul.y)
+
+[State 5210, flip]
+type = VelAdd
+trigger1 = Time = 4
+x = Const(velocity.air.gethit.airrecover.add.x)
+y = Const(velocity.air.gethit.airrecover.add.y)
+
+[State 5210, up]
+type = VelAdd
+trigger1 = Time = 4 && command = "holdup"
+y = Const(velocity.air.gethit.airrecover.up)
+
+[State 5210, down]
+type = VelAdd
+trigger1 = Time = 4 && command = "holddown"
+y = Const(velocity.air.gethit.airrecover.down)
+
+[State 5210, drift fwd]
+type = VelAdd
+trigger1 = Time = 4 && command = "holdfwd"
+x = Const(velocity.air.gethit.airrecover.fwd)
+
+[State 5210, drift back]
+type = VelAdd
+trigger1 = Time = 4 && command = "holdback"
+x = Const(velocity.air.gethit.airrecover.back)
+
+[State 5210, gravity]
+type = VelAdd
+trigger1 = Time >= 4
+y = Const(movement.air.gethit.airrecover.yaccel)
+
+[State 5210, control]
+type = CtrlSet
+trigger1 = Time = 20
+value = 1
+
+[State 5210, land]
+type = ChangeState
+trigger1 = Vel Y > 0 && Pos Y >= 0
+value = 52
+ctrl = 1
