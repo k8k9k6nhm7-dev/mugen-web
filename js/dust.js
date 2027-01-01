@@ -65,7 +65,7 @@ export function drawDust(game, ctx, p, drawBody) {
 }
 
 // Capture. A fighter whose [Data] has `mugenweb.capture = 1` (an extension of this game) does not leave bodies behind: black smoke
-// closes around whoever it knocks out, and they stay frozen in a stasis field until the next round. Ash finishers are left alone.
+// closes around whoever it knocks out, and they stay on show as green holograms until the next round. Ash finishers are left alone.
 const SETTLE = 30, SWALLOW = 26, SMOKE = 70;
 
 const roundKey = g => (g.round ? g.round.matchNo + ':' + g.round.roundNo : '');
@@ -103,33 +103,57 @@ function freeSpot(game, list, c) {
   return x0;
 }
 
-// their fighting stance (first frame of anim 0), washed in the field's gold
+// their fighting stance (first frame of anim 0), recoloured to a flat green light; the outline stays as the dim part of it
 function snapshot(game, p) {
   const anim = p.c.anims.get(0), f = anim ? anim.frames[0] : p.curFrame(); if (!f) return null;
   const sp = p.c.sff.sprites.get(f.group + ',' + f.number); if (!sp || !sp.w) return null;
   const src = game.sprImage(p, sp), img = document.createElement('canvas'); img.width = src.width; img.height = src.height;
-  const g = img.getContext('2d'); g.drawImage(src, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(255,196,70,0.34)'; g.fillRect(0, 0, img.width, img.height);
+  const g = img.getContext('2d'); g.drawImage(src, 0, 0);
+  const id = g.getImageData(0, 0, img.width, img.height), d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const l = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+    d[i] = l * 0.25; d[i + 1] = Math.min(255, 35 + l * 1.15); d[i + 2] = 18 + l * 0.55;
+  }
+  g.putImageData(id, 0, 0);
+  const work = document.createElement('canvas'); work.width = img.width; work.height = img.height;
   const L = p.c.ls || 1, kx = p.facing * (f.flip.includes('H') ? -1 : 1) * p.consts('size.xscale')[0] * L, ky = (f.flip.includes('V') ? -1 : 1) * p.consts('size.yscale')[0] * L;
-  return { img, kx, ky, dx: -sp.ox + f.x, dy: -sp.oy + f.y };
+  return { img, work, kx, ky, dx: -sp.ox + f.x, dy: -sp.oy + f.y };
 }
 
-// the stasis fields, drawn behind the fighters
+// this tick's picture of a hologram: thin scan lines rolling up through the figure, and a brighter band sweeping over it
+function scanned(s, t) {
+  const g = s.work.getContext('2d'), w = s.work.width, h = s.work.height, k = Math.abs(s.ky) || 1;
+  g.globalCompositeOperation = 'copy'; g.drawImage(s.img, 0, 0);
+  g.globalCompositeOperation = 'destination-out'; g.fillStyle = 'rgba(0,0,0,0.45)';
+  const gap = Math.max(2, 3 / k), line = Math.max(1, 1.2 / k);
+  for (let y = gap - (t * 0.25 / k) % gap; y < h; y += gap) g.fillRect(0, y, w, line);
+  g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(200,255,215,0.45)';
+  g.fillRect(0, h - ((t * 1.1 / k) % (h * 1.7)), w, 5 / k);
+  return s.work;
+}
+
+// the holograms, drawn behind the fighters, each over its own projector on the floor
 export function drawCaptives(game, ctx) {
   for (const c of game.captures || []) {
     const s = c.shot; if (!s || game.players.some(m => m.minion && m.minion.src === c.p)) continue;   // empty while they're out
     const k = Math.min(1, (c.t - SWALLOW) / 40), ease = k * (2 - k), bob = Math.sin(c.t / 22) * 2 * k;
     const w = s.img.width * Math.abs(s.kx), h = s.img.height * Math.abs(s.ky);
-    const cx = c.x + s.kx * (s.dx + s.img.width / 2), feet = c.y + (-10 - c.y) * ease + bob, cy = feet + s.ky * (s.dy + s.img.height / 2);
-    ctx.save();
-    ctx.globalAlpha = 0.95; ctx.translate(c.x, feet); ctx.scale(s.kx, s.ky); ctx.drawImage(s.img, s.dx, s.dy); ctx.restore();
-    ctx.save(); ctx.globalAlpha = ease;
-    const rx = w / 2 + 7, ry = h / 2 + 7;
-    const fill = ctx.createRadialGradient(cx, cy, 1, cx, cy, Math.max(rx, ry));
-    fill.addColorStop(0, 'rgba(255,220,120,0.04)'); fill.addColorStop(0.75, 'rgba(255,190,60,0.12)'); fill.addColorStop(1, 'rgba(255,170,30,0.34)');
-    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, 7); ctx.fillStyle = fill; ctx.fill();
-    ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(255,224,140,0.9)'; ctx.stroke();
-    ctx.clip(); ctx.fillStyle = 'rgba(255,240,190,0.22)';
-    for (let i = 0; i < 3; i++) ctx.fillRect(cx - rx, cy + ry - ((c.t * 0.7 + i * ry * 0.67) % (ry * 2)), rx * 2, 1.2);
+    const feet = c.y + (-8 - c.y) * ease + bob, cx = c.x + s.kx * (s.dx + s.img.width / 2), top = feet + s.ky * s.dy;
+    const glitch = (c.t + (c.x | 0)) % 97 < 4, flicker = glitch ? 0.6 : 0.92 + Math.sin(c.t * 0.9) * 0.08;
+    const img = scanned(s, c.t);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    // the cone of light from the projector
+    const rx = Math.max(12, w * 0.4), up = Math.min(top, -h * 0.6), beam = ctx.createLinearGradient(0, 0, 0, up);
+    beam.addColorStop(0, 'rgba(60,255,130,0.30)'); beam.addColorStop(1, 'rgba(60,255,130,0)');
+    ctx.globalAlpha = ease * flicker; ctx.fillStyle = beam;
+    ctx.beginPath(); ctx.moveTo(cx - rx * 0.6, 0); ctx.lineTo(cx + rx * 0.6, 0); ctx.lineTo(cx + rx * 1.25, up); ctx.lineTo(cx - rx * 1.25, up); ctx.fill();
+    ctx.fillStyle = 'rgba(70,255,140,0.35)'; ctx.beginPath(); ctx.ellipse(cx, 0, rx, rx * 0.17, 0, 0, 7); ctx.fill();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(190,255,210,0.9)'; ctx.stroke();
+    ctx.restore();
+    // the figure: see-through, with a second additive pass for the glow
+    ctx.save(); ctx.translate(c.x + (glitch ? (c.t % 2 ? 2 : -2) : 0), feet); ctx.scale(s.kx, s.ky);
+    ctx.globalAlpha = 0.7 * flicker; ctx.drawImage(img, s.dx, s.dy);
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.18 * flicker; ctx.drawImage(img, s.dx, s.dy);
     ctx.restore();
   }
 }
